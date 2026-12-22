@@ -51,7 +51,7 @@ The program is `target/m68k-amigaos/release/hello-std`. Copy it to the Amiga and
 |---|---|
 | `--cpu=68040` | 68040, 68060, Emu68 |
 | `--cpu=68020 --fpu=no --atomics=forbid` | any 68020 or better, for example MiSTer's Minimig core |
-| `--f32=stored` in addition | MiSTer's BigMig core, for `f32` results equal to other machines' bit by bit. Its FPU rounds single precision only when it writes to memory ([example](faults/bigmig-single.s)); the option writes and reads back every `f32` result. Without it programs run faster and `f32` values are a little *more* exact |
+| `--f32=stored` in addition | MiSTer's BigMig core, needed there by every program that uses `f32`. Its FPU rounds single precision only when it writes to memory ([example](faults/bigmig-single.s)); the option writes and reads back every `f32` result. Without it programs do not only differ in the last digit: GCC compares a number with its rounded copy to see whether it is NaN, and the two are not equal, so ordinary numbers are taken for NaN (`traffic` then places no car at all) |
 | `--sqrt=software` in addition | the emulator vamos, whose `FSSQRT` and `FDSQRT` are wrong |
 
 `amiga-ld --help` lists the rest. cargo does not notice a change of these flags: delete the program (or use another
