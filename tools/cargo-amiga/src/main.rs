@@ -26,6 +26,11 @@ floor,floorf,ceil,ceilf,trunc,truncf,rint,rintf,round,roundf,roundeven,roundeven
 sin,sinf,cos,cosf,tan,tanf,asin,asinf,acos,acosf,atan,atanf,atan2,atan2f,sinh,sinhf,cosh,coshf,tanh,tanhf,\
 exp,expf,exp2,exp2f,log,logf,log2,log2f,log10,log10f,pow,powf,cbrt,cbrtf,hypot,hypotf,expm1,expm1f,log1p,log1pf";
 
+/// More of them where there is no FPU.
+const SOFT_FLOAT: &str = "__addsf3,__subsf3,__mulsf3,__divsf3,__negsf2,__eqsf2,__nesf2,__ltsf2,__lesf2,__gtsf2,__gesf2,__unordsf2,\
+__adddf3,__subdf3,__muldf3,__divdf3,__negdf2,__eqdf2,__nedf2,__ltdf2,__ledf2,__gtdf2,__gedf2,__unorddf2,\
+__floatsisf,__floatunsisf,__floatsidf,__floatunsidf,__fixsfsi,__fixdfsi,__extendsfdf2,__truncdfsf2";
+
 struct Args {
     inputs: Vec<PathBuf>,
     out: PathBuf,
@@ -36,6 +41,8 @@ struct Args {
     gcc_flags: Vec<String>,
     keep: Vec<String>,
     no_cas: bool,
+    soft_float: bool,
+    soft_sqrt: bool,
     stack: u32,
     symbols: bool,
     save: bool,
@@ -43,10 +50,12 @@ struct Args {
 }
 
 const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give options with -C link-arg=...
-  --cpu=68020|68030|68040|68060   processor (default 68040); an FPU is always assumed
+  --cpu=68020|68030|68040|68060   processor (default 68040)
+  --fpu=yes|no                    whether it has an FPU (default yes; without one floats are slow)
   --opt=O0..O3|Os|Oz              LLVM's optimisation (default O3)
   --gcc-opt=-O2                   GCC's optimisation
   --gcc-flag=FLAG                 any other flag for GCC
+  --sqrt=fpu|software             software for vamos, whose FSSQRT and FDSQRT are wrong
   --atomics=cas|forbid            how 32-bit atomics are done (default cas)
   --stack=BYTES                   stack the program gives itself (default 1048576)
   --keep=SYMBOL                   keep a function that only assembly refers to
@@ -67,6 +76,8 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         gcc_flags: vec![],
         keep: vec![],
         no_cas: false,
+        soft_float: false,
+        soft_sqrt: false,
         stack: 1 << 20,
         symbols: false,
         save: false,
@@ -100,6 +111,8 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--gcc-flag" => a.gcc_flags.push(x["--gcc-flag=".len()..].into()),
             "--keep" => a.keep.push(v.into()),
             "--atomics" => a.no_cas = v == "forbid",
+            "--fpu" => a.soft_float = v == "no",
+            "--sqrt" => a.soft_sqrt = v == "software",
             "--stack" => a.stack = v.parse().map_err(|_| "--stack needs a number of bytes")?,
             "--symbols" => a.symbols = true,
             "--save-temps" => a.save = true,
@@ -207,6 +220,9 @@ fn real_main() -> Result<(), String> {
             a.verbose,
         )?;
         let mut keep = format!("{},{LIBCALLS}", a.entry);
+        if a.soft_float {
+            keep = format!("{keep},{SOFT_FLOAT}");
+        }
         for k in &a.keep {
             keep = format!("{keep},{k}");
         }
@@ -222,6 +238,12 @@ fn real_main() -> Result<(), String> {
         )?;
         let ir = std::fs::read_to_string(file("all.ll")).map_err(|e| e.to_string())?;
         let mut header = String::from(if a.no_cas { "#define AMIGA_NO_CAS\n" } else { "" });
+        if a.soft_sqrt {
+            header.push_str(
+                "float soft_sqrtf(float) __asm__(\"sqrtf\"); double soft_sqrt(double) __asm__(\"sqrt\");\n\
+                 #define __builtin_sqrtf soft_sqrtf\n#define __builtin_sqrt soft_sqrt\n",
+            );
+        }
         header.push_str(include_str!("amiga.h"));
         header.push_str(&format!(
             "__asm__(\".section .rodata.amiga_stack_size,\\\"a\\\"; .balign 4; .globl amiga_stack_size; amiga_stack_size: .long {}; .text\");\n",
@@ -232,11 +254,15 @@ fn real_main() -> Result<(), String> {
         run(
             Command::new(gcc()?)
                 .arg(format!("-m{}", a.cpu))
-                .args(["-mhard-float", &a.gcc_opt])
+                .args([if a.soft_float { "-msoft-float" } else { "-mhard-float" }, &a.gcc_opt])
                 // The meaning of the IR, not of C: signed overflow wraps, any pointer may be null
                 // or point to any type, loops may run for ever.
                 .args(["-ffreestanding", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"])
                 .args(["-fno-math-errno", "-ffp-contract=off", "-fno-finite-loops", "-fno-stack-protector"])
+                // Else GCC would turn the loop inside memcpy into a call of memcpy.
+                .arg("-fno-tree-loop-distribute-patterns")
+                // This pass makes `move.b -(%a2),(-1,%a2,%a5.l)` and means the old A2 on the right.
+                .arg("-fno-auto-inc-dec")
                 .args(["-fomit-frame-pointer", "-ffunction-sections", "-fdata-sections", "-fno-common", "-w"])
                 .args(&a.gcc_flags)
                 .arg("-c")

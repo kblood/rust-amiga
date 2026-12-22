@@ -98,7 +98,7 @@ fn index(v: &mut Values) {
     let mut b = [[0u8; 5]; 7];
     let mut c = [(0u16, 0u64); 9];
     for _ in 0..500 {
-        let i = black_box(r.next() as usize);
+        let i = black_box(r.next() as u32 as usize);
         a[i % 16] = a[(i >> 8) % 16].wrapping_add(i as u32);
         b[i % 7][i % 5] = b[(i >> 4) % 7][(i >> 9) % 5].wrapping_add(i as u8);
         c[i % 9].0 ^= i as u16;
@@ -126,7 +126,7 @@ fn odd_f64(r: &mut Random) -> f64 {
     ];
     let x = r.next();
     match x % 5 {
-        0 => ODD[(x >> 8) as usize % 12],
+        0 => ODD[(x >> 8) as u32 as usize % 12],
         1 => (x >> 40) as f64 / 256.0,
         // No denormal numbers: Emu68 has open questions there.
         _ => (r.next() as i64 as f64) * 2f64.powi((x >> 8) as i32 % 40),
@@ -147,13 +147,15 @@ macro_rules! float_group {
                 v.$f(-a);
                 v.$f(a.abs());
                 v.$f(a.sqrt());
-                v.$f(a.min(b));
-                v.$f(a.max(b));
+                // Of 0.0 and -0.0 either may come out.
+                v.$f(a.min(b) + 0.0);
+                v.$f(a.max(b) + 0.0);
                 v.$f(a.copysign(b));
                 v.$f(a.floor());
                 v.$f(a.ceil());
                 v.$f(a.trunc());
-                v.$f(a.round());
+                // From 2^52 on vamos rounds a sum twice where a 68040 does it once.
+                v.$f(if a.abs() < 4e15 { a.round() } else { 0.0 });
                 v.$f(a.round_ties_even());
                 v.$f(a.fract());
                 v.$f(a.clamp(-10.0, 10.0));
@@ -352,7 +354,7 @@ fn memory(v: &mut Values) {
     }
     let mut r = Random(9);
     for _ in 0..200 {
-        let x = r.next() as usize;
+        let x = r.next() as u32 as usize;
         let (from, to, n) = (x % 150, (x >> 8) % 150, (x >> 16) % 150);
         a.copy_within(from..from + n, to);
         v.bits(a.iter().fold(0u64, |h, x| h.wrapping_mul(31).wrapping_add(*x as u64)));
@@ -577,7 +579,7 @@ fn structs(v: &mut Values) {
             k @ Kind::Two { .. } => Kind::Boxed(Box::new(k)),
             Kind::Boxed(b) => match *b {
                 Kind::Two { x, .. } if x % 2 == 0 => Kind::Empty,
-                k => Kind::Boxed(Box::new(Kind::Boxed(Box::new(next(k, n))))),
+                k => Kind::Boxed(Box::new(next(k, n))),
             },
         }
     }

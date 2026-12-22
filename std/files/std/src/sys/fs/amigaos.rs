@@ -4,7 +4,8 @@ use crate::fmt;
 use crate::fs::TryLockError;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
 use crate::path::{Path, PathBuf};
-pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs, copy, exists, remove_dir_all};
+pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs, remove_dir_all};
+use crate::sys::pal::rt::clock;
 use crate::sys::pal::rt::os::{self, FileInfo};
 use crate::sys::pal::rt::own::Handle;
 use crate::sys::pal::{cvt, from_latin1, last_error};
@@ -54,6 +55,7 @@ pub struct OpenOptions {
     truncate: bool,
     create: bool,
     create_new: bool,
+    pub(super) nofollow: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -203,7 +205,9 @@ impl OpenOptions {
     pub fn create_new(&mut self, create_new: bool) {
         self.create_new = create_new;
     }
-    pub fn nofollow(&mut self, _nofollow: bool) {}
+    pub fn nofollow(&mut self, nofollow: bool) {
+        self.nofollow = nofollow;
+    }
 }
 
 fn invalid(what: &'static str) -> io::Error {
@@ -417,19 +421,38 @@ pub fn unlink(p: &Path) -> io::Result<()> {
 }
 
 /// Replaces the target, as on other systems. AmigaOS itself refuses, so the old file goes first.
+pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+    let mut reader = crate::fs::File::open(from)?;
+    let mut writer = crate::fs::File::create(to)?;
+    let n = io::copy(&mut reader, &mut writer)?;
+    drop(writer);
+    // AmigaOS sets them by name and only when the file is closed.
+    set_perm(to, stat(from)?.perm())?;
+    Ok(n)
+}
+
+/// Rename() of AmigaOS does not replace a file. The old one steps aside and comes back if the
+/// renaming fails.
 pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
-    let (a, b) = (native(old)?, native(new)?);
-    match rename_noreplace(old, new) {
-        Err(e)
-            if e.raw_os_error() == Some(os::ERROR_OBJECT_EXISTS)
-                && stat(old).is_ok()
-                && stat(new).is_ok_and(|n| !n.dir) =>
-        {
-            cvt(unsafe { os::DeleteFile(b.as_ptr()) })?;
-            cvt(unsafe { os::Rename(a.as_ptr(), b.as_ptr()) }).map(drop)
-        }
-        other => other,
+    let Err(e) = rename_noreplace(old, new) else { return Ok(()) };
+    if stat(old).is_err() || !stat(new).is_ok_and(|n| !n.dir) {
+        return Err(e);
     }
+    // In the same directory; "Work:name" has no "/" in it.
+    let name = new.as_os_str().as_encoded_bytes();
+    let n = name.iter().rposition(|c| matches!(c, b'/' | b':')).map_or(0, |n| n + 1);
+    let mut aside = String::from_utf8_lossy(&name[..n]).into_owned();
+    aside.push_str(&format!("~{:08x}.old", clock::eclock().0 as u32));
+    let aside = PathBuf::from(aside);
+    if rename_noreplace(new, &aside).is_err() {
+        return Err(e);
+    }
+    let result = rename_noreplace(old, new);
+    let _ = match result {
+        Ok(()) => unlink(&aside),
+        Err(_) => rename_noreplace(&aside, new),
+    };
+    result
 }
 
 pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
@@ -449,6 +472,14 @@ pub fn set_times(p: &Path, times: FileTimes) -> io::Result<()> {
 }
 pub fn set_times_nofollow(p: &Path, times: FileTimes) -> io::Result<()> {
     set_times(p, times)
+}
+
+pub fn exists(p: &Path) -> io::Result<bool> {
+    match stat(p) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn rmdir(p: &Path) -> io::Result<()> {

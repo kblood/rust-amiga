@@ -129,6 +129,19 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
         cx.sigs.insert(f.name.clone(), sig);
     }
 
+    // LLVM merges equal functions and leaves an alias. The program itself uses the target; the
+    // name is for others: the C compiler's own calls and other objects.
+    for (i, (name, target, linkage)) in m.aliases.iter().enumerate() {
+        let Const::Global(t) = target else { continue };
+        let Some(s) = cx.sigs.get(t) else { continue };
+        if *linkage == Linkage::Local || !m.functions.iter().any(|f| f.name == *t && !f.blocks.is_empty()) {
+            continue;
+        }
+        let local = m.functions.iter().any(|f| f.name == *t && f.linkage == Linkage::Local);
+        let to = if local { &s.cname } else { &**t };
+        w!(protos, "{} alias_{i}({}) __asm__(\"{name}\") __attribute__((alias(\"{to}\")));\n", s.ret, param_list(s));
+    }
+
     let (mut gdecl, mut gdef) = (String::new(), String::new());
     for g in &m.globals {
         cx.global(g, &mut gdecl, &mut gdef).map_err(|e| format!("{}: {e}", g.name))?;
@@ -199,7 +212,8 @@ fn cbits(n: u32) -> u32 {
         9..=16 => 16,
         17..=32 => 32,
         33..=64 => 64,
-        _ => 128,
+        65..=128 => 128,
+        _ => 256,
     }
 }
 
@@ -238,7 +252,7 @@ impl Cx<'_> {
     fn cty(&mut self, t: &Ty) -> Res<String> {
         Ok(match t {
             Ty::Void => "void".into(),
-            Ty::Int(n) if *n <= 128 => format!("u{}", cbits(*n)),
+            Ty::Int(n) if *n <= 128 || *n == 256 => format!("u{}", cbits(*n)),
             Ty::Int(n) => return Err(format!("integers of {n} bits are not supported")),
             Ty::Ptr => "P".into(),
             Ty::F32 => "f32".into(),
@@ -480,6 +494,7 @@ fn int_lit(v: u128, n: u32) -> String {
     match cbits(n) {
         64 => format!("{v:#x}ull"),
         128 => format!("mk128({:#x}ull, {:#x}ull)", (v >> 64) as u64, v as u64),
+        256 => format!("mk256(mk128(0, 0), {})", int_lit(v, 128)),
         1 => v.to_string(),
         _ if v < 10 => format!("{v}u"),
         _ => format!("{v:#x}u"),
@@ -639,6 +654,18 @@ impl<'a, 'm> Func<'a, 'm> {
             };
             return Ok(format!("{f}({a}, {b})"));
         }
+        if c == 256 {
+            // Only what multiplying two 128-bit numbers takes, as printing them does.
+            let f = match o {
+                BinOp::Add => "add256",
+                BinOp::Mul => "mul256",
+                BinOp::Or => "or256",
+                BinOp::Shl => "shl256",
+                BinOp::LShr => "lshr256",
+                _ => return Err(format!("{o:?} of 256 bits is not supported")),
+            };
+            return Ok(format!("{f}({a}, {b})"));
+        }
         let k = c.max(32);
         let (ua, ub) = (format!("(u{k}){a}"), format!("(u{k}){b}"));
         Ok(match o {
@@ -704,9 +731,23 @@ impl<'a, 'm> Func<'a, 'm> {
         }
     }
 
+    /// The low `n` bits of a 256-bit number.
+    fn cast_low(&mut self, v: &str, n: u32) -> Res<String> {
+        match n {
+            128 => Ok(format!("{v}.lo")),
+            _ => self.cast(CastOp::Trunc, &Ty::Int(128), &format!("{v}.lo"), &Ty::Int(n)),
+        }
+    }
+
     fn cast(&mut self, o: CastOp, from: &Ty, v: &str, to: &Ty) -> Res<String> {
         let ct = self.cx.cty(to)?;
         Ok(match (o, from, to) {
+            (CastOp::Trunc, Ty::Int(256), Ty::Int(b)) => self.cast_low(v, *b)?,
+            (CastOp::ZExt, Ty::Int(a), Ty::Int(256)) => {
+                let low = if cbits(*a) == 128 { v.into() } else { format!("mk128(0, {v})") };
+                format!("mk256(mk128(0, 0), {low})")
+            }
+            (CastOp::SExt, Ty::Int(_), Ty::Int(256)) => return Err("signed 256-bit numbers are not supported".into()),
             (CastOp::Trunc, Ty::Int(a), Ty::Int(b)) => {
                 if cbits(*a) == 128 {
                     if cbits(*b) == 128 {
@@ -1449,7 +1490,8 @@ impl<'a, 'm> Func<'a, 'm> {
             let gt = self.icmp(if k == "u" { "ugt" } else { "sgt" }, &t0, &a[0], &a[1])?;
             let lt = self.icmp(if k == "u" { "ult" } else { "slt" }, &t0, &a[0], &a[1])?;
             let Ty::Int(rn) = *ret else { return Err("bad result".into()) };
-            let e = Self::cut(&format!("(u32)({gt}) - (u32)({lt})"), rn);
+            let e = format!("((u32)({gt}) - (u32)({lt}))");
+            let e = if rn > 32 { self.cast(CastOp::SExt, &Ty::Int(32), &e, ret)? } else { Self::cut(&e, rn) };
             return set(self, &e);
         }
         if is("ctlz") || is("cttz") || is("ctpop") || is("bswap") || is("bitreverse") {

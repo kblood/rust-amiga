@@ -567,6 +567,9 @@ impl<'a> Parser<'a> {
                 _ => match t {
                     Ty::F16 | Ty::F32 | Ty::F64 | Ty::F128 => self.float(w, t)?,
                     Ty::Int(n) => {
+                        if *n > 128 && w.starts_with(['-', 's']) {
+                            return Err(format!("the constant {w} of {n} bits is not supported"));
+                        }
                         let v = if let Some(h) = w.strip_prefix("u0x").or(w.strip_prefix("s0x")) {
                             u128::from_str_radix(h, 16).map_err(|e| e.to_string())?
                         } else if let Some(m) = w.strip_prefix('-') {

@@ -1,4 +1,15 @@
 /* What ir2c's output needs to know about AmigaOS. */
+#ifdef __HAVE_68881__
+/* Save and restore FP2 to FP7; the arguments of a function then lie 72 bytes further up. */
+#define AMIGA_SAVE_FP " fmovem.x %fp2-%fp7,-(%sp)\n"
+#define AMIGA_LOAD_FP " fmovem.x (%sp)+,%fp2-%fp7\n"
+#define AMIGA_ARG(n) " move.l 4*" #n "+116(%sp),"
+#else
+#define AMIGA_SAVE_FP
+#define AMIGA_LOAD_FP
+#define AMIGA_ARG(n) " move.l 4*" #n "+44(%sp),"
+#endif
+
 /* Forbid() and Permit(): no other task runs in between. ExecBase stands at address 4. */
 #define AMIGA_EXEC(off) __asm__ volatile("move.l 4.w,%%a6; jsr " #off "(%%a6)" \
     ::: "d0", "d1", "a0", "a1", "a6", "fp0", "fp1", "cc", "memory")
@@ -16,9 +27,9 @@ __asm__(
     " .globl amiga_on_stack, amiga_leave\n"
     "amiga_on_stack:\n"
     " movem.l %d2-%d7/%a2-%a6,-(%sp)\n"
-    " fmovem.x %fp2-%fp7,-(%sp)\n"
-    " move.l 120(%sp),%a2\n"
-    " move.l 124(%sp),%a3\n"
+    AMIGA_SAVE_FP
+    AMIGA_ARG(1) "%a2\n"
+    AMIGA_ARG(2) "%a3\n"
     " move.l %a2,%a0\n"
     " move.l 4.w,%a6\n"
     " jsr -732(%a6)\n" /* StackSwap */
@@ -31,7 +42,7 @@ __asm__(
     " move.l 4.w,%a6\n"
     " jsr -732(%a6)\n"
     " move.l %d2,%d0\n"
-    " fmovem.x (%sp)+,%fp2-%fp7\n"
+    AMIGA_LOAD_FP
     " movem.l (%sp)+,%d2-%d7/%a2-%a6\n"
     " rts\n"
     "amiga_leave:\n"
@@ -50,16 +61,16 @@ __asm__(
     " .globl amiga_call_thread, amiga_leave_thread\n"
     "amiga_call_thread:\n"
     " movem.l %d2-%d7/%a2-%a6,-(%sp)\n"
-    " fmovem.x %fp2-%fp7,-(%sp)\n"
-    " move.l 120(%sp),%a1\n"
-    " move.l 124(%sp),%d0\n"
-    " move.l 128(%sp),%a0\n"
+    AMIGA_SAVE_FP
+    AMIGA_ARG(1) "%a1\n"
+    AMIGA_ARG(2) "%d0\n"
+    AMIGA_ARG(3) "%a0\n"
     " move.l %sp,(%a0)\n"
     " move.l %d0,-(%sp)\n"
     " jsr (%a1)\n"
     "amiga_thread_left:\n"
     " addq.l #4,%sp\n"
-    " fmovem.x (%sp)+,%fp2-%fp7\n"
+    AMIGA_LOAD_FP
     " movem.l (%sp)+,%d2-%d7/%a2-%a6\n"
     " rts\n"
     "amiga_leave_thread:\n"

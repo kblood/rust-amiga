@@ -295,10 +295,13 @@ pub fn yield_now() {
     unsafe { SetTaskPri(this(), (*this()).node.pri as i32) };
 }
 
-/// Lets other tasks run for this time.
+/// Lets other tasks run for this time, or longer but never less, also if a signal or an inexact timer ends the waiting early.
 pub fn sleep(nanos: u64) {
-    if nanos > 0 {
-        let never = AtomicU32::new(0);
-        wait(&never, 0, Some(nanos));
+    let never = AtomicU32::new(0);
+    let start = super::clock::nanos();
+    let mut left = nanos;
+    while left > 0 {
+        wait(&never, 0, Some(left));
+        left = nanos.saturating_sub(super::clock::nanos() - start);
     }
 }

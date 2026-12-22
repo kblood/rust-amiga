@@ -38,7 +38,7 @@ fn parts(path: &[u8]) -> (&[u8], Vec<&[u8]>) {
     };
     // "Work:/x" comes from joining "Work:" and "x".
     let rest = if volume.is_empty() { rest } else { rest.strip_prefix(b"/").unwrap_or(rest) };
-    let mut out = Vec::new();
+    let mut out: Vec<&[u8]> = Vec::new();
     let mut rest = rest.strip_suffix(b"/").filter(|r| !r.ends_with(b"/") && !r.is_empty()).unwrap_or(rest);
     while !rest.is_empty() {
         let n = rest.iter().position(|c| *c == b'/');
@@ -47,8 +47,8 @@ fn parts(path: &[u8]) -> (&[u8], Vec<&[u8]>) {
         match part {
             b"." => {}
             b"" | b".." => match out.last() {
-                Some(last) if !<[u8]>::is_empty(last) => drop(out.pop()),
-                _ => out.push(b"" as &[u8]),
+                Some(last) if !last.is_empty() => drop(out.pop()),
+                _ => out.push(b""),
             },
             _ => out.push(part),
         }

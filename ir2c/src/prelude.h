@@ -86,6 +86,33 @@ INL u1 smulo128(u128 a, u128 b, u128 *r) {
     } else o |= r->hi >> 63;
     return o;
 }
+/* Only what a product of two 128-bit numbers needs. */
+typedef struct { u128 hi, lo; } u256;
+INL u256 mk256(u128 hi, u128 lo) { u256 r; r.hi = hi; r.lo = lo; return r; }
+INL u256 or256(u256 a, u256 b) { return mk256(or128(a.hi, b.hi), or128(a.lo, b.lo)); }
+INL u1 ult128(u128 a, u128 b);
+INL u256 add256(u256 a, u256 b) {
+    u128 lo = add128(a.lo, b.lo);
+    return mk256(add128(add128(a.hi, b.hi), mk128(0, ult128(lo, a.lo))), lo);
+}
+INL u256 shl256(u256 a, u256 s) {
+    u32 n = (u32)s.lo.lo;
+    if (n >= 128) return mk256(shl128(a.lo, mk128(0, n - 128)), mk128(0, 0));
+    return n ? mk256(or128(shl128(a.hi, mk128(0, n)), lshr128(a.lo, mk128(0, 128 - n))), shl128(a.lo, mk128(0, n))) : a;
+}
+INL u256 lshr256(u256 a, u256 s) {
+    u32 n = (u32)s.lo.lo;
+    if (n >= 128) return mk256(mk128(0, 0), lshr128(a.hi, mk128(0, n - 128)));
+    return n ? mk256(lshr128(a.hi, mk128(0, n)), or128(lshr128(a.lo, mk128(0, n)), shl128(a.hi, mk128(0, 128 - n)))) : a;
+}
+INL u256 mul256(u256 a, u256 b) {
+    u128 x = mul64x64(a.lo.hi, b.lo.lo), y = mul64x64(a.lo.lo, b.lo.hi);
+    u256 r = mk256(mul64x64(a.lo.hi, b.lo.hi), mul64x64(a.lo.lo, b.lo.lo));
+    r = add256(r, mk256(mk128(0, x.hi), mk128(x.lo, 0)));
+    r = add256(r, mk256(mk128(0, y.hi), mk128(y.lo, 0)));
+    r.hi = add128(r.hi, add128(mul128(a.hi, b.lo), mul128(a.lo, b.hi)));
+    return r;
+}
 INL u1 eq128(u128 a, u128 b) { return a.hi == b.hi && a.lo == b.lo; }
 INL u1 ult128(u128 a, u128 b) { return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo); }
 INL u1 slt128(u128 a, u128 b) { return (i64)a.hi < (i64)b.hi || (a.hi == b.hi && a.lo < b.lo); }

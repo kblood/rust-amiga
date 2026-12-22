@@ -15,17 +15,30 @@ Environment: AMIGA_GCC = the m68k ELF GCC to use; AMIGA_VAMOS = vamos, if it is 
 AMIGA_VAMOS_FLAGS = more options for it; AMIGA_LD_FLAGS = options for the linker, see `amiga-ld --help`.";
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let target = to.join(e.file_name());
-        if e.file_type()?.is_dir() {
-            copy_tree(&e.path(), &target)?;
-        } else {
-            std::fs::copy(e.path(), &target)?;
+    fn list(from: &Path, to: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let target = to.join(e.file_name());
+            if e.file_type()?.is_dir() {
+                list(&e.path(), &target, files)?;
+            } else {
+                files.push((e.path(), target));
+            }
         }
+        Ok(())
     }
-    Ok(())
+    let mut files = vec![];
+    list(from, to, &mut files)?;
+    // Thousands of small files: most of the time goes into waiting for the disk.
+    std::thread::scope(|s| {
+        let parts: Vec<_> = files.chunks(files.len() / 12 + 1).collect();
+        let all: Vec<_> = parts
+            .into_iter()
+            .map(|part| s.spawn(move || part.iter().try_for_each(|(from, to)| std::fs::copy(from, to).map(drop))))
+            .collect();
+        all.into_iter().try_for_each(|t| t.join().unwrap())
+    })
 }
 
 /// Writes only what differs, so that cargo does not build `std` each time.
@@ -84,7 +97,8 @@ fn prepare() -> Result<PathBuf, String> {
         write(&home.join("copied"), "")?;
     }
     for (place, text) in files::FILES {
-        write(&library.join(place), &text.replace("\r\n", "\n"))?;
+        // The runtime files are also part of the `amiga` crate, which exports its macros.
+        write(&library.join(place), &text.replace("\r\n", "\n").replace("#[macro_export]\n", ""))?;
     }
     let patches = files::PATCHES.replace("\r\n", "\n");
     let edits = edits(&patches);
@@ -105,7 +119,14 @@ fn prepare() -> Result<PathBuf, String> {
         }
         write(&library.join(name), &text)?;
     }
-    write(&home.join("m68k-amigaos.json"), files::TARGET)?;
+    // cargo does not look for changes in the library, but it does in the target description. A
+    // checksum there makes it build `std` anew after an update of these tools.
+    let mut sum = 0xcbf29ce484222325u64;
+    for b in files::FILES.iter().flat_map(|(_, text)| text.bytes()).chain(patches.bytes()) {
+        sum = (sum ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    let sum = format!("{{\n  \"metadata\": {{ \"description\": \"AmigaOS on 68k, library files {sum:016x}\" }},");
+    write(&home.join("m68k-amigaos.json"), &files::TARGET.replacen('{', &sum, 1))?;
     Ok(home)
 }
 
@@ -127,7 +148,7 @@ fn build(mut args: Vec<String>) -> Result<i32, String> {
     c.arg("--target").arg(home.join("m68k-amigaos.json"));
     c.args(["-Zjson-target-spec", "-Zbuild-std=std,panic_abort", "-Zbuild-std-features=compiler-builtins-mem"]);
     c.args(args);
-    c.env("__CARGO_TESTS_ONLY_SRC_ROOT", &home);
+    c.env("__CARGO_TESTS_ONLY_SRC_ROOT", home.join("library"));
     c.env("CARGO_TARGET_M68K_AMIGAOS_LINKER", linker);
     if std::env::var_os("CARGO_TARGET_M68K_AMIGAOS_RUNNER").is_none() {
         // As cargo wants it: one string, split at blanks unless given as a list.
