@@ -15,6 +15,7 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 - `amiga::display`: a picture in a window or on an own screen (256 colours or a graphics card), keyboard, mouse, joypad.
 - Processors with and without FPU.
 - Bevy 0.20 without its renderer, window and sound: see `examples/bevy-ecs` and `examples/bevy-balls`.
+- Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`.
 
 `selftest` compares 21 groups of results with those a PC computed and tests the system functions.
 
@@ -49,6 +50,7 @@ The program is `target/m68k-amigaos/release/hello-std`. Copy it to the Amiga and
 |---|---|
 | `--cpu=68040` | 68040, 68060, Emu68 |
 | `--cpu=68020 --fpu=no --atomics=forbid` | any 68020 or better, for example MiSTer's Minimig core |
+| `--f32=stored` in addition | MiSTer's BigMig core, for `f32` results equal to other machines' bit by bit. Its FPU rounds single precision only when it writes to memory ([example](faults/bigmig-single.s)); the option writes and reads back every `f32` result. Without it programs run faster and `f32` values are a little *more* exact |
 | `--sqrt=software` in addition | the emulator vamos, whose `FSSQRT` and `FDSQRT` are wrong |
 
 `amiga-ld --help` lists the rest. cargo does not notice a change of these flags: delete the program (or use another
@@ -56,6 +58,9 @@ The program is `target/m68k-amigaos/release/hello-std`. Copy it to the Amiga and
 
 `cargo +nightly amiga run --release` starts the program in vamos (`AMIGA_VAMOS` names it if it is not on the PATH).
 Programs with a window: `tools/vamos-display.py` writes what they show into PNG files.
+
+To compare results with a PC's, the PC program needs the same sines and logarithms: `crates/same-maths` puts Rust's own
+in the place of the PC's C library.
 
 A crate that uses `amiga` together with `std` takes it with `default-features = false`.
 

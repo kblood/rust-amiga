@@ -1,0 +1,16 @@
+[package]
+name = "city"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# The city renderer of OpenCityBevy, unchanged, from a fixed commit (MIT OR Apache-2.0). Its file `city.oca` lies
+# in the same commit, in amiga/data.
+oc-amiga-render = { git = "https://github.com/kblood/OpenCityBevy", rev = "6926f61b" }
+
+[target.'cfg(target_os = "amigaos")'.dependencies]
+amiga = { path = "../../crates/amiga", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("amigaos"))'] }

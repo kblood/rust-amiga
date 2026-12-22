@@ -1,0 +1,19 @@
+[package]
+name = "bevy-balls"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# Bevy without renderer, window and sound: those the program brings itself.
+bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_color", "bevy_state", "keyboard", "mouse"] }
+
+[target.'cfg(target_os = "amigaos")'.dependencies]
+amiga = { path = "../../crates/amiga", default-features = false }
+
+[target.'cfg(not(target_os = "amigaos"))'.dependencies]
+# For checksums equal to the Amiga's.
+same-maths = { path = "../../crates/same-maths" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("amigaos"))'] }

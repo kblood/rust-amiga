@@ -1,0 +1,17 @@
+[package]
+name = "traffic"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# The traffic rules of the game OpenCityBevy, unchanged, from a fixed commit (MIT OR Apache-2.0).
+oc-traffic = { git = "https://github.com/kblood/OpenCityBevy", rev = "33b3c1d" }
+glam = "0.33"
+
+[target.'cfg(not(target_os = "amigaos"))'.dependencies]
+# For checksums equal to the Amiga's.
+same-maths = { path = "../../crates/same-maths" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("amigaos"))'] }
