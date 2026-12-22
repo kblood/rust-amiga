@@ -17,3 +17,16 @@ pub fn fill_bytes(bytes: &mut [u8]) {
     }
     STATE.store(state, Ordering::Relaxed);
 }
+
+/// The crate `getrandom` calls this where it does not know the system (`getrandom_backend="custom"`,
+/// which `cargo amiga` sets). Weak, so that a program can bring something better.
+#[linkage = "weak"]
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn __getrandom_v03_custom(dest: *mut u8, len: usize) -> Result<(), crate::num::NonZero<u32>> {
+    // SAFETY: `dest` has room for `len` bytes. They may never have been written, so that comes first.
+    fill_bytes(unsafe {
+        dest.write_bytes(0, len);
+        crate::slice::from_raw_parts_mut(dest, len)
+    });
+    Ok(())
+}

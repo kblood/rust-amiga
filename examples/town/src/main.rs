@@ -123,7 +123,7 @@ fn gather(mut movers: ResMut<Movers>, all: Query<(Entity, &Place, &Shown, Has<Wa
         let stride = walks && (steps.0 / 4 + entity.index_u32()) % 2 == 0;
         let yaw = (p.forward.x.atan2(p.forward.y) * (65536.0 / TAU)) as i32 as u16;
         let kind = if stride { models::STRIDE } else { shown.kind };
-        movers.0.push(Mover { x: fixed(p.at.x), z: fixed(p.at.y), y: 0, yaw, kind, material: shown.material });
+        movers.0.push(Mover { x: fixed(p.at.x), z: fixed(p.at.y), y: 0, yaw, kind, material: shown.material, size: [0; 3] });
     }
 }
 

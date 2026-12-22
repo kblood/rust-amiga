@@ -32,6 +32,7 @@ pub mod rt {
 
 pub mod display;
 pub mod intuition;
+pub mod sound;
 
 #[cfg(feature = "rt")]
 mod no_std;

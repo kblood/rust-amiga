@@ -346,11 +346,30 @@ fn real_main() -> Result<(), String> {
     Ok(())
 }
 
+/// Rust's names in place of the mangled ones.
+fn readable(text: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(word) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (name, after) = rest.split_at(rest.find(|c| !word(c)).unwrap_or(rest.len()));
+        let at = name.find("_RN").or(name.find("_RI")).or(name.find("_ZN")).unwrap_or(0);
+        match rustc_demangle::try_demangle(&name[at..]) {
+            Ok(d) => out += &format!("{d:#}"),
+            Err(_) => out.push_str(name),
+        }
+        rest = after;
+    }
+    out + rest
+}
+
 fn main() -> ExitCode {
     match real_main() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("amiga-ld: {e}");
+            eprintln!("amiga-ld: {}", readable(&e));
             ExitCode::FAILURE
         }
     }

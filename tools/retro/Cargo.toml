@@ -1,0 +1,8 @@
+[package]
+name = "retro-amiga-build"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Builds a bevy-retro game for the Amiga; called by bevy-retro's `retro build amiga`"
+
+[workspace]

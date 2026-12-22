@@ -10,7 +10,7 @@ name = "city_flight"
 [dependencies]
 # The city renderer of OpenCityBevy, unchanged, from a fixed commit (MIT OR Apache-2.0). Its file `city.oca` lies
 # in the same commit, in amiga/data.
-oc-amiga-render = { git = "https://github.com/kblood/OpenCityBevy", rev = "6926f61b" }
+oc-amiga-render = { git = "https://github.com/kblood/OpenCityBevy", rev = "4d8d2f938827d008cd5fbdef4d57cfa61718e3f3" }
 
 [target.'cfg(target_os = "amigaos")'.dependencies]
 amiga = { path = "../../crates/amiga", default-features = false }

@@ -13,6 +13,7 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
   panic messages, exit codes. Networking and starting other programs are not there.
 - Without `std`: the crate [`amiga`](crates/amiga) with start-up from Shell and Workbench, allocator, dos and exec.
 - `amiga::display`: a picture in a window or on an own screen (256 colours or a graphics card), keyboard, mouse, joypad.
+- `amiga::sound`: four tones at a time.
 - Processors with and without FPU.
 - Bevy 0.20 without its renderer, window and sound: see `examples/bevy-ecs` and `examples/bevy-balls`.
 - Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`; both with Bevy's
@@ -20,54 +21,84 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 
 `selftest` compares 21 groups of results with those a PC computed and tests the system functions.
 
-## What you need
+## From nothing to a running program
+
+You need [rustup](https://rustup.rs) and this repository. One time:
+
+    cargo install --path tools/cargo-amiga      # puts cargo-amiga and amiga-ld where cargo finds them
+    cargo amiga setup                           # Rust nightly and GCC for m68k, about 200 MB from the net
+
+`setup` installs a fixed nightly beside your toolchains and unpacks GCC to `~/.cargo/amiga`; nothing else on the
+computer changes. `cargo amiga doctor` says what is there and what is missing.
+
+Then, for every program:
+
+    cargo amiga new hello                       # with --window: one that shows a moving picture
+    cd hello
+    cargo amiga build --release
+
+The program is `target/amiga/bigmig/hello`. Copy it to the Amiga, with the files that lie beside it, and start it from a
+Shell or with a double click. A program that needs no window can be tried on the PC: `cargo amiga run --release`.
+
+An existing project needs no change: the same commands work in its folder. What it may add to its `Cargo.toml`:
+
+    [package.metadata.amiga]
+    for = ["bigmig", "68020"]   # machines to build for; default: bigmig
+    files = ["data"]            # what the program wants beside it; default: the folder `assets`, if there is one
+    stack = 2097152             # bytes of stack; default: 1 MB
+
+| `--for` | |
+|---|---|
+| `bigmig` (default) | MiSTer's BigMig core; the program runs on every 68040 and 68060 with FPU too |
+| `68040`, `pistorm`, `emu68` | 68040 with FPU, a little faster than the above, wrong on BigMig |
+| `68060` | 68060 |
+| `68020`, `a1200`, `minimig` | any 68020 or better, without FPU: slow with floats |
+| `vamos` | the emulator vamos, what `run` takes |
+
+Files: a program finds what lies beside it as `PROGDIR:name`, wherever it was started from; a name without `PROGDIR:`
+is looked for in the Shell's current folder.
+
+### Which crates work
+
+Everything in Rust alone that is content with `std`, as long as it does not want the network, other programs or
+the parts of one system. `cargo amiga` looks through all crates of a project before it compiles, and names those that
+cannot work, who brought them in and what to do about it: windows and graphics of other systems (winit, wgpu), sound (cpal),
+network (mio, socket2), and C libraries. `--no-check` tries nevertheless.
+
+The random numbers of the crate `getrandom` (0.3 and 0.4) work without further ado. They come from clock, memory and
+address of the program: good for games, not for keys.
+
+### What the tools are
 
 | | Licence | |
 |---|---|---|
-| Rust nightly with `rust-src` and `llvm-tools` | MIT/Apache-2.0 | `rustup toolchain install nightly -c rust-src -c llvm-tools` |
-| GCC 15 for `m68k-elf`, any build of it | GPL 3 with the runtime exception | checked with the one in [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug) 1.8.2: a `.vsix` is a zip; unpack its `bin/win32/opt` (or the Linux or macOS one) |
-| [amitools](https://github.com/cnvogelg/amitools) 0.10.2 with the extra `vamos`, only to try programs on a PC | GPL 2 | `pip install "amitools[vamos]"` in a virtual environment |
+| Rust nightly with `rust-src` and `llvm-tools` | MIT/Apache-2.0 | from rustup |
+| GCC 15 for `m68k-elf`, any build of it | GPL 3 with the runtime exception | `setup` takes the one in [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug) 1.8.2 for Windows, Linux or macOS; `AMIGA_GCC` names another one |
+| [amitools](https://github.com/cnvogelg/amitools) 0.10.2 with the extra `vamos`, only for `run` | GPL 2 | `pip install "amitools[vamos]"` in a virtual environment; `AMIGA_VAMOS` names it if it is not on the PATH |
 
-Checked with rustc 1.103.0-nightly (bd0fb336e, 2026-12-21). The library sources are patched, so a much newer
-nightly may need new patches; `cargo amiga std` says so if one does not fit.
+Tested with rustc 1.103.0-nightly (bd0fb336e, 2026-12-21). The library sources are patched in a copy, so a much newer
+nightly may need new patches; the tool says so if one does not fit.
 
 No Commodore or Hyperion file is needed. The programs contain nothing of GCC or amitools: `memcpy`, software floats
 and mathematics come from Rust's `compiler_builtins`. **A program made with this may be sold**; what it owes is
 the usual notice for Rust's libraries (MIT or Apache-2.0) and for the crates it uses.
 
-## From source to an Amiga program
+### Good to know
 
-    cargo build --release --manifest-path tools/cargo-amiga/Cargo.toml     # once: cargo-amiga and amiga-ld
-    export PATH=$PATH:$PWD/tools/cargo-amiga/target/release
-    export AMIGA_GCC=/path/to/m68k-amiga-elf-gcc
-
-    cd examples/hello-std
-    export AMIGA_LD_FLAGS="--cpu=68040"                                    # 68040/68060 with FPU: BigMig, PiStorm
-    cargo +nightly amiga build --release
-
-The program is `target/m68k-amigaos/release/hello-std`. Copy it to the Amiga and start it from a Shell.
-
-| `AMIGA_LD_FLAGS` | for |
-|---|---|
-| `--cpu=68040` | 68040, 68060, Emu68 |
-| `--cpu=68020 --fpu=no --atomics=forbid` | any 68020 or better, for example MiSTer's Minimig core |
-| `--f32=stored` in addition | MiSTer's BigMig core, needed there by every program that uses `f32`. Its FPU rounds single precision only when it writes to memory ([example](faults/bigmig-single.s)); the option writes and reads back every `f32` result. Without it programs do not only differ in the last digit: GCC compares a number with its rounded copy to see whether it is NaN, and the two are not equal, so ordinary numbers are taken for NaN (`traffic` then places no car at all) |
-| `--sqrt=software` in addition | the emulator vamos, whose `FSSQRT` and `FDSQRT` are wrong |
-
-`amiga-ld --help` lists the rest. cargo does not notice a change of these flags: delete the program (or use another
-`CARGO_TARGET_DIR`) before building it with other ones.
-
-`cargo +nightly amiga run --release` starts the program in vamos (`AMIGA_VAMOS` names it if it is not on the PATH).
-Programs with a window: `tools/vamos-display.py` writes what they show into PNG files.
-
-To compare results with a PC's, the PC program needs the same sines and logarithms: `crates/same-maths` puts Rust's own
-in the place of the PC's C library.
-
-A crate that uses `amiga` together with `std` takes it with `default-features = false`.
+- BigMig's FPU rounds single precision only when it writes to memory ([example](faults/bigmig-single.s)), so programs
+  for it write and read back every `f32` result (`--f32=stored`). Without that they do not only differ in the last digit:
+  GCC compares a number with its rounded copy to see whether it is NaN, and the two are not equal, so ordinary numbers
+  are taken for NaN (`traffic` then places no car at all).
+- vamos has a wrong square root; programs for it calculate it themselves.
+- To compare results with a PC's, the PC program needs the same sines and logarithms: `crates/same-maths` puts Rust's own
+  in the place of the PC's C library.
+- A crate that uses `amiga` together with `std` takes it with `default-features = false`.
+- Programs with a window in vamos: `tools/vamos-display.py` writes what they show into PNG files.
+- `File::set_len` needs a file system that can do it; that of MiSTer's shared folder cannot and says `Unsupported`.
 
 ## Folders
 
-`tools/cargo-amiga` cargo command and linker · `ir2c` LLVM text to C, knows nothing of the Amiga · `std` AmigaOS
+`tools/cargo-amiga` cargo command and linker · `tools/retro` and `crates/retro-amiga` the Amiga side of `bevy-retro` · `ir2c` LLVM text to C, knows nothing of the Amiga · `std` AmigaOS
 modules and patches for the standard library · `crates/amiga` runtime and system calls · `targets` target
 description · `selftest` · `examples` · `faults` · `dist` ready programs (only the description is in git)
 

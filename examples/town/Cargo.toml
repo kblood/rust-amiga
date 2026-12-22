@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
 glam = "0.33"
 # The game OpenCityBevy's traffic rules and, through `city`, its renderer, both unchanged (MIT OR Apache-2.0).
-oc-traffic = { git = "https://github.com/kblood/OpenCityBevy", rev = "6926f61b" }
+oc-traffic = { git = "https://github.com/kblood/OpenCityBevy", rev = "4d8d2f938827d008cd5fbdef4d57cfa61718e3f3" }
 city = { path = "../city" }
 
 [target.'cfg(not(target_os = "amigaos"))'.dependencies]

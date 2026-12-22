@@ -15,11 +15,11 @@ fn movers(all: &mut Vec<Mover>, place: u32, paint: &[u8; 4]) {
         let x = if east { 10000 + step } else { 40000 - step };
         let kind = [models::CAR, models::CAR, models::VAN, models::TRUCK][n as usize / 2 % 4];
         let yaw = if east { 16384 } else { 49152 };
-        all.push(Mover { x: x * 655, z: if east { 25400 } else { 26200 } * 655, y: 0, yaw, kind, material: paint[n as usize % 4] });
+        all.push(Mover { x: x * 655, z: if east { 25400 } else { 26200 } * 655, y: 0, yaw, kind, material: paint[n as usize % 4], size: [0; 3] });
     }
     for n in 0..16 {
         let kind = if (place as i32 / 4 + n) % 2 == 0 { models::STRIDE } else { models::PERSON };
-        all.push(Mover { x: (12000 + n * 1500 + place as i32 * 4) * 655, z: 24700 * 655, y: 0, yaw: 16384, kind, material: paint[n as usize % 4] });
+        all.push(Mover { x: (12000 + n * 1500 + place as i32 * 4) * 655, z: 24700 * 655, y: 0, yaw: 16384, kind, material: paint[n as usize % 4], size: [0; 3] });
     }
 }
 

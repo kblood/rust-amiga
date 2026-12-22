@@ -544,12 +544,12 @@ checksum = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51"
 [[package]]
 name = "oc-amiga-render"
 version = "0.1.0"
-source = "git+https://github.com/kblood/OpenCityBevy?rev=6926f61b#6926f61b25fa9003c03dd4cf7c4fba27c27fed7f"
+source = "git+https://github.com/kblood/OpenCityBevy?rev=4d8d2f938827d008cd5fbdef4d57cfa61718e3f3#4d8d2f938827d008cd5fbdef4d57cfa61718e3f3"
 
 [[package]]
 name = "oc-city"
 version = "0.1.0"
-source = "git+https://github.com/kblood/OpenCityBevy?rev=6926f61b#6926f61b25fa9003c03dd4cf7c4fba27c27fed7f"
+source = "git+https://github.com/kblood/OpenCityBevy?rev=4d8d2f938827d008cd5fbdef4d57cfa61718e3f3#4d8d2f938827d008cd5fbdef4d57cfa61718e3f3"
 dependencies = [
  "glam",
  "serde",
@@ -559,7 +559,7 @@ dependencies = [
 [[package]]
 name = "oc-traffic"
 version = "0.1.0"
-source = "git+https://github.com/kblood/OpenCityBevy?rev=6926f61b#6926f61b25fa9003c03dd4cf7c4fba27c27fed7f"
+source = "git+https://github.com/kblood/OpenCityBevy?rev=4d8d2f938827d008cd5fbdef4d57cfa61718e3f3#4d8d2f938827d008cd5fbdef4d57cfa61718e3f3"
 dependencies = [
  "glam",
  "oc-city",

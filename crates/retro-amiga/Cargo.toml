@@ -1,0 +1,12 @@
+[package]
+# Every machine's package has this name; `tools/retro` puts this one in the place of the PC's.
+name = "retro-machine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "The Amiga as a machine for bevy-retro: screen, keyboard, mouse, joystick and sound"
+
+[dependencies]
+amiga = { path = "../amiga", default-features = false }
+# The three repositories lie side by side in one folder.
+retro-platform = { path = "../../../bevy-retro/crates/platform" }

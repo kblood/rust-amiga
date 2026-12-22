@@ -103,7 +103,8 @@ pub fn link(objects: Vec<Object>, archives: Vec<Object>, entry: &str, symbols: b
     for (o, obj) in objects.iter().enumerate() {
         todo.extend(obj.sections.iter().enumerate().filter(|(_, s)| s.alloc && s.retain).map(|(n, _)| (o, n)));
     }
-    let mut undefined: Vec<String> = vec![];
+    // Name, and the first section that wants it.
+    let mut undefined: Vec<(String, String)> = vec![];
     while let Some((o, n)) = todo.pop() {
         if std::mem::replace(&mut live[o][n], true) {
             continue;
@@ -113,8 +114,8 @@ pub fn link(objects: Vec<Object>, archives: Vec<Object>, entry: &str, symbols: b
                 Some(t) => todo.extend(place(t)),
                 None => {
                     let s = &objects[o].symbols[r.sym];
-                    if !s.weak && !undefined.iter().any(|u| **u == *s.name) {
-                        undefined.push(s.name.to_string());
+                    if !s.weak && !undefined.iter().any(|u| *u.0 == *s.name) {
+                        undefined.push((s.name.to_string(), objects[o].sections[n].name.to_string()));
                     }
                 }
             }
@@ -122,7 +123,19 @@ pub fn link(objects: Vec<Object>, archives: Vec<Object>, entry: &str, symbols: b
     }
     if !undefined.is_empty() {
         undefined.sort();
-        return Err(format!("undefined symbols: {}", undefined.join(", ")));
+        let list: Vec<String> = undefined
+            .iter()
+            .map(|(name, by)| {
+                let by = [".text.ir2c.f_", ".text.ir2c.", ".text.", ".rodata.", ".data."].iter().find_map(|p| by.strip_prefix(p)).unwrap_or(by);
+                format!("  {name}, wanted by {by}")
+            })
+            .collect();
+        return Err(format!(
+            "undefined symbols: these functions are nowhere in the program\n{}\n\
+             Mostly they belong to a C library or to another system, which a crate expects. `cargo amiga doctor` looks for such crates;\n\
+             a function of your own in assembly or C must be linked as an m68k ELF object.",
+            list.join("\n")
+        ));
     }
 
     // Layout.

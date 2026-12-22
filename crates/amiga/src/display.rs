@@ -124,6 +124,8 @@ pub mod pad {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum PixelFormat {
+    /// One byte: the number of a colour.
+    Indexed,
     /// Two bytes, `rrrrrggg gggbbbbb`.
     Rgb16,
     /// The same with the bytes swapped.
@@ -255,10 +257,10 @@ fn load_colors(screen: &mut Screen, count: usize, colors: impl Iterator<Item = [
     unsafe { LoadRGB32(&mut screen.view_port as *mut _ as _, table.as_ptr()) }
 }
 
-/// The graphics card's true colour modes of at least this size, the best one first: how good its
-/// colours are (0 is best), its pixels, its number, its depth. `BestCModeIDTagList` is meant for
+/// The graphics card's true colour modes (or those of 256 colours) of at least this size, the best
+/// one first: how good its colours are (0 is best), its pixels, its number, its depth. `BestCModeIDTagList` is meant for
 /// this, but in some systems it finds nothing, in others modes that are too small.
-unsafe fn card_modes(width: u32, height: u32) -> Vec<(u32, u32, u32, u32)> {
+unsafe fn card_modes(width: u32, height: u32, indexed: bool) -> Vec<(u32, u32, u32, u32)> {
     let mut modes = Vec::new();
     let mut mode = INVALID_ID;
     loop {
@@ -272,6 +274,8 @@ unsafe fn card_modes(width: u32, height: u32) -> Vec<(u32, u32, u32, u32)> {
         let [w, h, depth] = [CYBRIDATTR_WIDTH, CYBRIDATTR_HEIGHT, CYBRIDATTR_DEPTH].map(|what| GetCyberIDAttr(what, mode));
         // 32 bits for each pixel are named 32 or 24.
         let class = match depth {
+            8 if indexed => 0,
+            _ if indexed => continue,
             24.. => 0,
             16 => 1,
             15 => 2,
@@ -294,7 +298,8 @@ pub struct Display {
     left: i16,
     top: i16,
     depth: u32,
-    /// `None` on a graphics card.
+    card: bool,
+    /// `None` if the screen has more than 256 colours.
     dither: Option<Dither>,
     /// The 256 colours the screen has now, if `show_indexed` has set them.
     palette: Vec<u8>,
@@ -331,11 +336,22 @@ impl Display {
     /// Opens a screen of the program's own, on a graphics card if there is one. It may be larger
     /// than asked for; the picture is then in its middle.
     pub fn screen(title: &str, width: usize, height: usize) -> Result<Display, Error> {
+        Self::any_screen(title, width, height, false)
+    }
+
+    /// The same for pictures of one byte for each pixel, see [`show_indexed`](Display::show_indexed):
+    /// a screen of 256 colours if there is one, as that is the fastest.
+    pub fn screen_indexed(title: &str, width: usize, height: usize) -> Result<Display, Error> {
+        Self::any_screen(title, width, height, true)
+    }
+
+    fn any_screen(title: &str, width: usize, height: usize, indexed: bool) -> Result<Display, Error> {
         let mut open = Self::prepare(title)?;
         let (w, h) = (width as u32, height as u32);
         unsafe {
             if !CYBERGRAPHICS.get().is_null() {
-                for (_, _, mode, depth) in card_modes(w, h) {
+                let first = if indexed { card_modes(w, h, true) } else { Vec::new() };
+                for (_, _, mode, depth) in first.into_iter().chain(card_modes(w, h, false)) {
                     open.open_screen(mode, depth, w, h);
                     if !open.screen.is_null() {
                         break;
@@ -448,7 +464,7 @@ impl Display {
                 close(open as usize);
                 return Err(Error::Memory);
             }
-            Ok(Display { open, note, width, height, left, top, depth, dither, palette: Vec::new(), true_color: Vec::new(), steps: false })
+            Ok(Display { open, note, width, height, left, top, depth, card, dither, palette: Vec::new(), true_color: Vec::new(), steps: false })
         }
     }
 
@@ -457,6 +473,10 @@ impl Display {
     }
     pub fn height(&self) -> usize {
         self.height
+    }
+    /// Whether the picture goes to a graphics card and not to the machine's own graphics.
+    pub fn on_card(&self) -> bool {
+        self.card
     }
     /// Bits of colour for each pixel; up to 8 the picture is dithered.
     pub fn depth(&self) -> u32 {
@@ -541,7 +561,7 @@ impl Display {
     pub fn direct(&mut self, draw: impl FnOnce(&mut [u8], usize, PixelFormat)) -> bool {
         unsafe {
             let screen = (*self.open).screen;
-            if screen.is_null() || self.dither.is_some() {
+            if screen.is_null() || !self.card {
                 return false;
             }
             let (mut base, mut row, mut format, mut height) = (0u32, 0u32, 0u32, 0u32);
@@ -557,6 +577,7 @@ impl Display {
                 return false;
             }
             let (format, bytes) = match format {
+                0 => (PixelFormat::Indexed, 1),
                 1 => (PixelFormat::Rgb15, 2),
                 3 => (PixelFormat::Rgb15Swapped, 2),
                 5 => (PixelFormat::Rgb16, 2),
