@@ -1,0 +1,11 @@
+[package]
+name = "demos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[target.'cfg(target_os = "amigaos")'.dependencies]
+amiga = { path = "../../crates/amiga", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("amigaos"))'] }
