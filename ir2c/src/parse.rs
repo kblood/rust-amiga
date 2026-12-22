@@ -553,6 +553,9 @@ impl<'a> Parser<'a> {
                     self.need(b',')?;
                     let (tb, b) = self.ty_const()?;
                     self.need(b')')?;
+                    if let Some(c) = sum(&ta, &a, &tb, &b, w == "sub") {
+                        return Ok(c);
+                    }
                     match (w, const_int(&ta, &a), const_int(&tb, &b)) {
                         ("add", _, Some(n)) => offset(a, n),
                         ("add", Some(n), _) => offset(b, n),
@@ -1183,6 +1186,67 @@ pub fn const_int(t: &Ty, c: &Const) -> Option<i64> {
     }
 }
 
+/// Adds up addresses and numbers and counts how often each symbol is left over.
+#[derive(Default)]
+struct Sum {
+    symbols: Vec<(Rc<str>, i64)>,
+    number: i64,
+}
+
+impl Sum {
+    /// `false` when something in `c` is neither a symbol nor a number.
+    fn put(&mut self, t: &Ty, c: &Const, sign: i64) -> bool {
+        if let Some(n) = const_int(t, c) {
+            self.number = self.number.wrapping_add(n.wrapping_mul(sign));
+            return true;
+        }
+        match c {
+            Const::PtrToInt(p, 32..) | Const::IntToPtr(p) => self.put(&Ty::Int(32), p, sign),
+            Const::Offset(b, o) => {
+                self.number = self.number.wrapping_add(o.wrapping_mul(sign));
+                self.put(t, b, sign)
+            }
+            Const::Sub(a, b) => self.put(t, a, sign) && self.put(t, b, -sign),
+            Const::Global(n) => {
+                match self.symbols.iter_mut().find(|(m, _)| m == n) {
+                    Some(s) => s.1 += sign,
+                    None => self.symbols.push((n.clone(), sign)),
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `a + b` or `a - b` where symbols may cancel out: `19 - ((0 - p) + (p + 19))`
+/// is a plain number. At most one symbol may be left on either side.
+fn sum(ta: &Ty, a: &Const, tb: &Ty, b: &Const, minus: bool) -> Option<Const> {
+    let Ty::Int(bits @ ..=64) = ta else { return None };
+    let mut s = Sum::default();
+    if !s.put(ta, a, 1) || !s.put(tb, b, if minus { -1 } else { 1 }) {
+        return None;
+    }
+    s.symbols.retain(|(_, n)| *n != 0);
+    let side = |sign: i64| -> Option<Option<Const>> {
+        let mut left = s.symbols.iter().filter(|(_, n)| n.signum() == sign);
+        match (left.next(), left.next()) {
+            (None, _) => Some(None),
+            (Some((name, n)), None) if n.abs() == 1 => Some(Some(Const::Global(name.clone()))),
+            _ => None,
+        }
+    };
+    let int = |p: Const| Const::PtrToInt(Box::new(p), *bits);
+    match (side(1)?, side(-1)?) {
+        (None, None) => Some(Const::Int(mask(s.number as i128 as u128, *bits))),
+        (Some(p), None) => Some(int(offset(p, s.number))),
+        (p, Some(m)) => {
+            let p = offset(p.unwrap_or(Const::Null), s.number);
+            Some(Const::Sub(Box::new(int(p)), Box::new(int(m))))
+        }
+    }
+}
+
 fn offset(base: Const, off: i64) -> Const {
     match base {
         b if off == 0 => b,
@@ -1228,5 +1292,27 @@ mod tests {
                   define i1 @f(float %0) {\n  %2 = call i1 @llvm.is.fpclass.f32(float %0, /* (psub pnorm) */ i32 384)\n  ret i1 %2\n}\n";
         let c = crate::translate(ir, &crate::Options::default()).unwrap();
         assert!(c.contains("fpclass32(") && c.contains("384") || c.contains("0x180"), "{c}");
+    }
+
+    #[test]
+    fn addresses_that_cancel_out() {
+        let of = |ty: &str, value: &str| {
+            let ir = format!(
+                "target datalayout = \"E-p:32:16\"\n@a = external global [19 x i8]\n@b = external global [19 x i8]\n\
+                 define {ty} @f() {{\n  ret {ty} {value}\n}}\n"
+            );
+            let c = crate::translate(&ir, &crate::Options::default()).unwrap();
+            c.lines().rev().find_map(|l| l.trim().strip_prefix("return ").map(String::from)).unwrap_or(c)
+        };
+        let end = "i32 ptrtoint (ptr getelementptr inbounds nuw (i8, ptr @a, i32 19) to i32)";
+        let minus_a = "i32 sub (i32 0, i32 ptrtoint (ptr @a to i32))";
+        let zero = of("i32", "0");
+        assert_eq!(of("i32", &format!("sub (i32 19, i32 add ({minus_a}, {end}))")), zero);
+        assert_eq!(of("i32", &format!("add ({end}, {minus_a})")), of("i32", "19"));
+        assert_eq!(of("i64", "sub (i64 ptrtoint (ptr @b to i64), i64 ptrtoint (ptr @b to i64))"), of("i64", "0"));
+        let both = of("i32", &format!("add (i32 ptrtoint (ptr @b to i32), {minus_a})"));
+        assert!(both.contains("b") && both.contains("a") && both.contains(" - "), "{both}");
+        let wide = of("i64", "sub (i64 ptrtoint (ptr @a to i64), i64 ptrtoint (ptr @b to i64))");
+        assert_eq!(wide.matches("u64").count(), 2, "{wide}");
     }
 }

@@ -371,8 +371,11 @@ impl Cx<'_> {
                 let (Const::PtrToInt(a, _), Const::PtrToInt(b, _)) = (&**a, &**b) else {
                     return Err("unsupported constant difference".into());
                 };
-                let s = format!("(u{})((UP){} - (UP){})", cbits(*n), self.addr(a)?, self.addr(b)?);
-                format!("({s})")
+                let (a, b) = (self.addr(a)?, self.addr(b)?);
+                match cbits(*n) {
+                    n @ ..=32 => format!("((u{n})((UP){a} - (UP){b}))"),
+                    n => format!("((u{n})(UP){a} - (u{n})(UP){b})"),
+                }
             }
             (Ty::Int(n), c) => format!("((u{})(UP){})", cbits(*n), self.addr(c)?),
             (Ty::F32 | Ty::F64, Const::Float(b)) => cfloat(*b, t)?,
