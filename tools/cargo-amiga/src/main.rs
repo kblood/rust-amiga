@@ -10,6 +10,7 @@ mod link;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const ENTRY: &str = "amiga_start";
 
@@ -31,6 +32,15 @@ const SOFT_FLOAT: &str = "__addsf3,__subsf3,__mulsf3,__divsf3,__negsf2,__eqsf2,_
 __adddf3,__subdf3,__muldf3,__divdf3,__negdf2,__eqdf2,__nedf2,__ltdf2,__ledf2,__gtdf2,__gedf2,__unorddf2,\
 __floatsisf,__floatunsisf,__floatsidf,__floatunsidf,__fixsfsi,__fixdfsi,__extendsfdf2,__truncdfsf2";
 
+/// Programs are compiled in parts of this many bytes of C, or in one piece if the IR is smaller.
+const PART: usize = 3 << 20;
+
+/// How many parts GCC works on at the same time.
+fn jobs() -> u32 {
+    let n = std::env::var("AMIGA_JOBS").ok().and_then(|n| n.parse().ok());
+    n.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32).min(4)).max(1)
+}
+
 struct Args {
     inputs: Vec<PathBuf>,
     out: PathBuf,
@@ -44,6 +54,7 @@ struct Args {
     soft_float: bool,
     soft_sqrt: bool,
     stack: u32,
+    part_size: usize,
     symbols: bool,
     save: bool,
     verbose: bool,
@@ -58,12 +69,14 @@ const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give 
   --sqrt=fpu|software             software for vamos, whose FSSQRT and FDSQRT are wrong
   --atomics=cas|forbid            how 32-bit atomics are done (default cas)
   --stack=BYTES                   stack the program gives itself (default 1048576)
+  --part-size=BYTES               C text GCC gets at once in a large program (default 3145728)
   --keep=SYMBOL                   keep a function that only assembly refers to
   --symbols                       write symbols into the executable
   --save-temps                    keep the files in between, next to the output
   --verbose
 Environment: AMIGA_GCC = the m68k ELF GCC to use; AMIGA_LLVM_BIN = folder with opt and llvm-link;
-AMIGA_LD_FLAGS = more of the options above, without making cargo build everything again.";
+AMIGA_LD_FLAGS = more of the options above, without making cargo build everything again;
+AMIGA_JOBS = how many GCCs run at the same time (default: up to 4).";
 
 fn parse(argv: Vec<String>) -> Result<Args, String> {
     let mut a = Args {
@@ -79,6 +92,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         soft_float: false,
         soft_sqrt: false,
         stack: 1 << 20,
+        part_size: PART,
         symbols: false,
         save: false,
         verbose: false,
@@ -114,6 +128,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--fpu" => a.soft_float = v == "no",
             "--sqrt" => a.soft_sqrt = v == "software",
             "--stack" => a.stack = v.parse().map_err(|_| "--stack needs a number of bytes")?,
+            "--part-size" => a.part_size = v.parse().map_err(|_| "--part-size needs a number of bytes")?,
             "--symbols" => a.symbols = true,
             "--save-temps" => a.save = true,
             "--verbose" => a.verbose = true,
@@ -246,13 +261,19 @@ fn real_main() -> Result<(), String> {
         }
         header.push_str(include_str!("amiga.h"));
         header.push_str(&format!(
-            "__asm__(\".section .rodata.amiga_stack_size,\\\"a\\\"; .balign 4; .globl amiga_stack_size; amiga_stack_size: .long {}; .text\");\n",
+            "#if IR2C_PART == 0\n__asm__(\".section .rodata.amiga_stack_size,\\\"a\\\"; .balign 4; .globl amiga_stack_size; amiga_stack_size: .long {}; .text\");\n#endif\n",
             a.stack
         ));
-        let c = ir2c::translate(&ir, &ir2c::Options { header, max_stack_align: 0 })?;
+        // Small programs stay in one piece, for GCC then sees all of it at once.
+        let part_size = if ir.len() > a.part_size { a.part_size } else { 0 };
+        let (c, parts) = ir2c::translate_parts(&ir, &ir2c::Options { header, max_stack_align: 0, part_size })?;
         write(&file("all.c"), c.as_bytes())?;
-        run(
-            Command::new(gcc()?)
+        drop((ir, c));
+        let gcc = gcc()?;
+        let part = |n: u32| file(&format!("part{n}.o"));
+        let compile = |n: u32| {
+            let mut gcc = Command::new(&gcc);
+            gcc.arg(format!("-DIR2C_PART={n}"))
                 .arg(format!("-m{}", a.cpu))
                 .args([if a.soft_float { "-msoft-float" } else { "-mhard-float" }, &a.gcc_opt])
                 // The meaning of the IR, not of C: signed overflow wraps, any pointer may be null
@@ -268,11 +289,30 @@ fn real_main() -> Result<(), String> {
                 .arg("-c")
                 .arg(file("all.c"))
                 .arg("-o")
-                .arg(file("all.o")),
-            a.verbose,
-        )?;
-        let d = std::fs::read(file("all.o")).map_err(|e| e.to_string())?;
-        objects.push(elf::read("the program", &d)?);
+                .arg(part(n));
+            run(&mut gcc, a.verbose)
+        };
+        let next = AtomicU32::new(0);
+        let work = || -> Result<(), String> {
+            loop {
+                let n = next.fetch_add(1, Ordering::Relaxed);
+                if n >= parts {
+                    return Ok(());
+                }
+                compile(n)?;
+            }
+        };
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..parts.min(jobs())).map(|_| s.spawn(work)).collect();
+            all.into_iter().try_for_each(|t| t.join().unwrap())
+        })?;
+        for n in 0..parts {
+            let d = std::fs::read(part(n)).map_err(|e| e.to_string())?;
+            objects.push(elf::read("the program", &d)?);
+            if !a.save {
+                let _ = std::fs::remove_file(part(n));
+            }
+        }
     }
 
     let out = link::link(objects, spare, &a.entry, a.symbols)?;
@@ -287,7 +327,7 @@ fn real_main() -> Result<(), String> {
         for p in bitcode.iter().filter(|p| p.starts_with(&tmp)) {
             let _ = std::fs::remove_file(p);
         }
-        for n in ["inputs.txt", "all.bc", "all.ll", "all.c", "all.o"] {
+        for n in ["inputs.txt", "all.bc", "all.ll", "all.c"] {
             let _ = std::fs::remove_file(file(n));
         }
         let _ = std::fs::remove_dir(&tmp);

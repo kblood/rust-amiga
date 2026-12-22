@@ -20,6 +20,7 @@
 #define IR2C_CAS(T, p, o, n) __sync_val_compare_and_swap((volatile T *)(p), (o), (n))
 #endif
 
+#if IR2C_PART == 0
 /* int amiga_on_stack(struct StackSwapStruct *, int (*)(void)) calls a function on another stack,
    amiga_leave(int) ends that call from anywhere. */
 __asm__(
@@ -78,3 +79,4 @@ __asm__(
     " lea -4(%a0),%sp\n"
     " jra amiga_thread_left\n"
     " .text");
+#endif

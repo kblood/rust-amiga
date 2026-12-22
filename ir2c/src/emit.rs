@@ -59,7 +59,13 @@ fn cname(prefix: &str, name: &str, taken: &mut HashMap<String, u32>) -> String {
     s
 }
 
-pub fn emit(m: &Module, opts: &Options) -> Res<String> {
+/// A local function or variable in a text of several parts needs a name the linker sees.
+fn local_label(c: &str) -> String {
+    format!(" __asm__(\"ir2c.{c}\")")
+}
+
+pub fn emit(m: &Module, opts: &Options) -> Res<(String, u32)> {
+    let split = opts.part_size > 0;
     let mut cx = Cx {
         m,
         opts,
@@ -94,13 +100,15 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
             Err(e) => return Err(format!("{}: {e}", f.name)),
         };
         if f.linkage == Linkage::Local {
-            protos.push_str("static ");
+            protos.push_str(if split { "" } else { "static " });
         } else if f.linkage == Linkage::Weak {
             protos.push_str("__attribute__((weak)) ");
         }
         w!(protos, "{} {}({})", sig.ret, sig.cname, param_list(&sig));
         if f.linkage != Linkage::Local {
             w!(protos, " __asm__(\"{}\")", f.name);
+        } else if split {
+            protos.push_str(&local_label(&sig.cname));
         }
         let mut at = vec![];
         if f.attrs.noreturn {
@@ -129,6 +137,7 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
         cx.sigs.insert(f.name.clone(), sig);
     }
 
+    let mut aliases = HashMap::<_, String>::new();
     // LLVM merges equal functions and leaves an alias. The program itself uses the target; the
     // name is for others: the C compiler's own calls and other objects.
     for (i, (name, target, linkage)) in m.aliases.iter().enumerate() {
@@ -138,8 +147,12 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
             continue;
         }
         let local = m.functions.iter().any(|f| f.name == *t && f.linkage == Linkage::Local);
-        let to = if local { &s.cname } else { &**t };
-        w!(protos, "{} alias_{i}({}) __asm__(\"{name}\") __attribute__((alias(\"{to}\")));\n", s.ret, param_list(s));
+        let to = match (local, split) {
+            (true, true) => format!("ir2c.{}", s.cname),
+            (true, false) => s.cname.clone(),
+            (false, _) => t.to_string(),
+        };
+        w!(aliases.entry(t.clone()).or_default(), "{} alias_{i}({}) __asm__(\"{name}\") __attribute__((alias(\"{to}\")));\n", s.ret, param_list(s));
     }
 
     let (mut gdecl, mut gdef) = (String::new(), String::new());
@@ -147,13 +160,19 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
         cx.global(g, &mut gdecl, &mut gdef).map_err(|e| format!("{}: {e}", g.name))?;
     }
 
-    let mut bodies = String::new();
+    let (mut bodies, mut parts, mut start) = (String::from("#if IR2C_PART == 0\n"), 1, 0);
     for f in m.functions.iter().filter(|f| !f.blocks.is_empty()) {
+        if split && bodies.len() - start > opts.part_size {
+            w!(bodies, "#endif\n#if IR2C_PART == {parts}\n");
+            (parts, start) = (parts + 1, bodies.len());
+        }
         let text = Func::new(&mut cx, f).run().map_err(|e| format!("in {}: {e}", f.name))?;
+        bodies.push_str(aliases.get(&f.name).map_or("", |a| a));
         bodies.push_str(&text);
     }
+    bodies.push_str("#endif\n");
 
-    let mut out = String::new();
+    let mut out = String::from("#ifndef IR2C_PART\n#define IR2C_PART 0\n#endif\n");
     out.push_str(&opts.header);
     out.push('\n');
     out.push_str(include_str!("prelude.h"));
@@ -162,17 +181,19 @@ pub fn emit(m: &Module, opts: &Options) -> Res<String> {
     for (size, align) in cx.byvals.keys() {
         w!(out, "typedef struct {{ u8 b[{size}]; }} __attribute__((aligned({align}), may_alias)) BV{size}_{align};\n");
     }
+    out.push_str("#if IR2C_PART == 0\n");
     for a in &m.module_asm {
         w!(out, "__asm__({});\n", cstr(a.as_bytes()));
     }
+    out.push_str("#endif\n");
     out.push_str(&protos);
     for l in cx.libs.values() {
         out.push_str(l);
     }
     out.push_str(&gdecl);
-    out.push_str(&gdef);
+    w!(out, "#if IR2C_PART == 0\n{gdef}#endif\n");
     out.push_str(&bodies);
-    Ok(out)
+    Ok((out, parts))
 }
 
 fn param_list(s: &Sig) -> String {
@@ -436,7 +457,12 @@ impl Cx<'_> {
         let name = self.globals[&g.name].clone();
         let mut size = self.m.layout.size(&g.ty) as usize;
         let sect = g.section.as_ref().map_or(String::new(), |s| format!(", section(\"{s}\")"));
-        let label = if g.linkage == Linkage::Local { String::new() } else { format!(" __asm__(\"{}\")", g.name) };
+        let split = self.opts.part_size > 0;
+        let label = match g.linkage {
+            Linkage::Local if split => local_label(&name),
+            Linkage::Local => String::new(),
+            _ => format!(" __asm__(\"{}\")", g.name),
+        };
         let Some(init) = &g.init else {
             w!(decl, "extern u8 {name}[]{label};\n");
             return Ok(());
@@ -471,6 +497,7 @@ impl Cx<'_> {
             }
         }
         let st = match g.linkage {
+            Linkage::Local if split => "",
             Linkage::Local => "static ",
             Linkage::Weak => "__attribute__((weak)) ",
             Linkage::External => "",
@@ -478,8 +505,8 @@ impl Cx<'_> {
         let konst = if g.constant { "const " } else { "" };
         let used = if self.m.used.contains(&g.name) { ", used" } else { "" };
         w!(decl, "struct T{name} {{ {fields}}} __attribute__((packed, may_alias));\n");
-        let ext = if g.linkage == Linkage::External { "extern " } else { st };
-        w!(decl, "{ext}{konst}struct T{name} {name}{label} __attribute__((aligned({}){sect}{used}));\n", g.align.max(1));
+        let ext = if split || g.linkage == Linkage::External { "extern " } else { "" };
+        w!(decl, "{ext}{st}{konst}struct T{name} {name}{label} __attribute__((aligned({}){sect}{used}));\n", g.align.max(1));
         w!(def, "{st}{konst}struct T{name} {name}");
         if zero && !g.constant {
             def.push_str(" = {};\n");
@@ -529,7 +556,7 @@ impl<'a, 'm> Func<'a, 'm> {
         let f = self.f;
         let sig = &self.cx.sigs[&f.name];
         let mut head = String::new();
-        if f.linkage == Linkage::Local {
+        if f.linkage == Linkage::Local && self.cx.opts.part_size == 0 {
             head.push_str("static ");
         }
         let (ret, cn, ptypes) = (sig.ret.clone(), sig.cname.clone(), sig.params.clone());

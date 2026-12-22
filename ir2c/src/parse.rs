@@ -90,6 +90,10 @@ impl<'a> Lexer<'a> {
                         self.at += 1;
                     }
                 }
+                // LLVM explains some numbers: `/* (psub pnorm) */ i32 384`.
+                b'/' if self.s.get(self.at + 1) == Some(&b'*') => {
+                    self.at = self.text[self.at..].find("*/").map_or(self.s.len(), |n| self.at + n + 2);
+                }
                 b'\n' => {
                     self.at += 1;
                     self.line += 1;
@@ -1213,5 +1217,16 @@ pub fn step(l: &Layout, t: &Ty, i: Option<i64>) -> Res<(i64, Ty)> {
         }
         (Ty::Array(_, e) | Ty::Vector(_, e), i) => Ok((i.unwrap_or(0) * l.size(e) as i64, (**e).clone())),
         _ => Err("getelementptr into a type that has no parts".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn comments_inside_a_line() {
+        let ir = "target datalayout = \"E-p:32:16\"\ndeclare i1 @llvm.is.fpclass.f32(float, i32)\n\
+                  define i1 @f(float %0) {\n  %2 = call i1 @llvm.is.fpclass.f32(float %0, /* (psub pnorm) */ i32 384)\n  ret i1 %2\n}\n";
+        let c = crate::translate(ir, &crate::Options::default()).unwrap();
+        assert!(c.contains("fpclass32(") && c.contains("384") || c.contains("0x180"), "{c}");
     }
 }

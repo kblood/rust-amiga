@@ -292,8 +292,12 @@ impl File {
         }
         let size = i32::try_from(size).map_err(|_| invalid("files end at 2 GB"))?;
         let here = self.tell()?;
-        if unsafe { os::SetFileSize(self.handle.ptr, size, os::OFFSET_BEGINNING) } == -1 {
-            return Err(last_error());
+        let done = unsafe { os::SetFileSize(self.handle.ptr, size, os::OFFSET_BEGINNING) };
+        let error = last_error();
+        // Some file systems (MiSTer's shared folder) cannot do it and answer 0 instead of -1.
+        if done == -1 || self.seek(SeekFrom::End(0))? != size as u64 {
+            self.seek(SeekFrom::Start(here))?;
+            return Err(if error.raw_os_error() == Some(0) { io::ErrorKind::Unsupported.into() } else { error });
         }
         self.seek(SeekFrom::Start(here.min(size as u64))).map(drop)
     }
@@ -387,6 +391,10 @@ impl DirBuilder {
         DirBuilder {}
     }
     pub fn mkdir(&self, p: &Path) -> io::Result<()> {
+        // MiSTer's shared folder reports success for a directory that is there already.
+        if stat(p).is_ok() {
+            return Err(io::Error::from_raw_os_error(os::ERROR_OBJECT_EXISTS));
+        }
         let lock = unsafe { os::CreateDir(native(p)?.as_ptr()) };
         if lock == 0 {
             let e = last_error();
