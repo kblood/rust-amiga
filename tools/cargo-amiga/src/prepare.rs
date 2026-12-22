@@ -54,6 +54,25 @@ fn edits(patches: &str) -> Vec<(&str, &str, &str)> {
         .collect()
 }
 
+/// The library's own Cargo.lock as exact versions in one of its packages, for a system that does not exist: nothing of it
+/// is compiled. Cargo does not look into that file if `resolver.lockfile-path` names another one, and would take
+/// the newest crates instead, which may not fit.
+fn pins(lock: &str) -> String {
+    let lock = lock.replace("\r\n", "\n");
+    let value = |p: &str, key: &str| p.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"').map(String::from));
+    let mut out = String::from("\n[target.'cfg(any())'.dependencies]\n");
+    let mut last = String::new();
+    for p in lock.split("[[package]]\n").filter(|p| p.contains("\nsource = \"registry+")) {
+        let (Some(name), Some(version)) = (value(p, "name"), value(p, "version")) else { continue };
+        let version = version.split('+').next().unwrap_or(&version);
+        // A second version of the same crate needs a name of its own.
+        let key = if name == last { format!("{name}-{}", version.replace('.', "-")) } else { name.clone() };
+        out += &format!("{key} = {{ package = {name:?}, version = \"={version}\", default-features = false }}\n");
+        last = name;
+    }
+    out
+}
+
 /// Folder with `library/` and the target description.
 pub fn prepare(tools: &Tools) -> Result<PathBuf, String> {
     let (version, sources) = (&tools.version, &tools.sources);
@@ -61,8 +80,10 @@ pub fn prepare(tools: &Tools) -> Result<PathBuf, String> {
     let name: String = version.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
     // One folder for each version of these tools too: two of them would undo each other's changes.
     let patches = files::PATCHES.replace("\r\n", "\n");
+    let read = |name: &str| std::fs::read_to_string(sources.join(name)).map_err(|e| format!("{}: {e}", sources.join(name).display()));
+    let pins = pins(&read("Cargo.lock")?);
     let mut sum = 0xcbf29ce484222325u64;
-    for b in files::FILES.iter().flat_map(|(_, text)| text.bytes()).filter(|b| *b != b'\r').chain(patches.bytes()) {
+    for b in files::FILES.iter().flat_map(|(_, text)| text.bytes()).filter(|b| *b != b'\r').chain(patches.bytes()).chain(pins.bytes()) {
         sum = (sum ^ b as u64).wrapping_mul(0x100000001b3);
     }
     let home = home.join(format!("{}-{:08x}", name.trim_matches('-'), sum >> 32));
@@ -76,6 +97,7 @@ pub fn prepare(tools: &Tools) -> Result<PathBuf, String> {
         // The runtime files are also part of the `amiga` crate, which exports its macros.
         write(&library.join(place), &text.replace("\r\n", "\n").replace("#[macro_export]\n", ""))?;
     }
+    write(&library.join("sysroot/Cargo.toml"), &(read("sysroot/Cargo.toml")?.replace("\r\n", "\n") + &pins))?;
     let edits = edits(&patches);
     let mut done: Vec<&str> = vec![];
     for (name, ..) in &edits {
@@ -83,9 +105,7 @@ pub fn prepare(tools: &Tools) -> Result<PathBuf, String> {
             continue;
         }
         done.push(name);
-        let source = sources.join(name);
-        let text = std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-        let mut text = text.replace("\r\n", "\n");
+        let mut text = read(name)?.replace("\r\n", "\n");
         for (_, old, new) in edits.iter().filter(|e| e.0 == *name) {
             match text.matches(old).count() {
                 1 => text = text.replacen(old, new, 1),
@@ -108,3 +128,12 @@ pub fn prepare(tools: &Tools) -> Result<PathBuf, String> {
     Ok(home)
 }
 
+
+#[test]
+fn each_crate_of_the_library_keeps_its_version() {
+    let p = |name: &str, version: &str| format!("[[package]]\nname = {name:?}\nversion = {version:?}\nsource = \"registry+x\"\n\n");
+    let lock = format!("version = 4\n\n[[package]]\nname = \"std\"\nversion = \"0.0.0\"\n\n{}{}{}", p("a", "1.0.4"), p("b", "0.1.0+x-2"), p("b", "0.2.0"));
+    let all: Vec<_> = pins(&lock).lines().skip(2).map(String::from).collect();
+    let pin = |key: &str, name: &str, v: &str| format!("{key} = {{ package = \"{name}\", version = \"={v}\", default-features = false }}");
+    assert_eq!(all, [pin("a", "a", "1.0.4"), pin("b", "b", "0.1.0"), pin("b-0-2-0", "b", "0.2.0")]);
+}

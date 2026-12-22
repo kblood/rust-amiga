@@ -201,7 +201,7 @@ pub fn setup() -> Result<(), String> {
     let (tools, report) = look();
     let fits = tools.is_none_or(|t| crate::prepare::prepare(&t).is_ok());
     if !fits || report[..3].iter().any(|r| r.1.is_err()) {
-        let args = ["toolchain", "install", TOOLCHAIN, "--profile", "minimal", "-c", "rust-src", "-c", "llvm-tools"];
+        let args = ["toolchain", "install", TOOLCHAIN, "--no-self-update", "--profile", "minimal", "-c", "rust-src", "-c", "llvm-tools"];
         step(Path::new("rustup"), &args).map_err(|e| format!("{e}\nrustup comes from https://rustup.rs"))?;
     }
     if report[3].1.is_err() {

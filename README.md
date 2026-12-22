@@ -26,10 +26,10 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 You need [rustup](https://rustup.rs) and this repository. One time:
 
     cargo install --path tools/cargo-amiga      # puts cargo-amiga and amiga-ld where cargo finds them
-    cargo amiga setup                           # Rust nightly and GCC for m68k, about 200 MB from the net
+    cargo amiga setup                           # Rust nightly and GCC for m68k; 1.3 GB on the disk
 
 `setup` installs a fixed nightly beside your toolchains and unpacks GCC to `~/.cargo/amiga`; nothing else on the
-computer changes. `cargo amiga doctor` says what is there and what is missing.
+computer changes. It takes a few minutes. `cargo amiga doctor` says what is there and what is missing.
 
 Then, for every program:
 
