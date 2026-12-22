@@ -46,34 +46,33 @@ fn local(c: &mut Command) {
     }
 }
 
-/// Takes the other machine's crate out of the game's Cargo.lock, and puts that file back as it was at the end.
-struct Kept(PathBuf, Option<Vec<u8>>);
-impl Kept {
-    fn lock(game: &Path) -> Option<Kept> {
-        let out = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
-            .args(["locate-project", "--workspace", "--message-format=plain", "--manifest-path"])
-            .arg(game.join("Cargo.toml"))
-            .output()
-            .ok()?;
-        let lock = Path::new(String::from_utf8_lossy(&out.stdout).trim()).with_file_name("Cargo.lock");
-        let old = std::fs::read(&lock).ok();
-        // Otherwise cargo stays with the crate that is in there.
-        if let Some(text) = old.as_ref().and_then(|b| std::str::from_utf8(b).ok()) {
-            let text = text.replace("\r\n", "\n");
-            let blocks: Vec<&str> = text.split("\n\n").filter(|b| !b.contains("\nname = \"retro-machine\"\n")).collect();
-            std::fs::write(&lock, blocks.join("\n\n")).ok()?;
-        }
-        Some(Kept(lock, old))
+/// A lock file of our own, made from the one of the game's workspace. That one belongs to the PC's build, and other
+/// machines may be building the same game right now. The other machine's crate is left out: it has the name and version
+/// of ours, so cargo would stay with it.
+fn lock(game: &Path) -> Result<PathBuf, String> {
+    let out = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .args(["locate-project", "--workspace", "--message-format=plain", "--manifest-path"])
+        .arg(game.join("Cargo.toml"))
+        .output()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().into());
     }
+    let root = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(root.with_file_name("target"), PathBuf::from);
+    let ours = std::path::absolute(target.join("retro-amiga/Cargo.lock")).map_err(|e| e.to_string())?;
+    let err = |e: std::io::Error| format!("{}: {e}", ours.display());
+    std::fs::create_dir_all(ours.with_file_name("")).map_err(err)?;
+    if let Ok(text) = std::fs::read_to_string(root.with_file_name("Cargo.lock")) {
+        std::fs::write(&ours, without_machine(&text)).map_err(err)?;
+    }
+    Ok(ours)
 }
-impl Drop for Kept {
-    fn drop(&mut self) {
-        let _ = match &self.1 {
-            Some(old) if std::fs::read(&self.0).is_ok_and(|new| new == *old) => Ok(()),
-            Some(old) => std::fs::write(&self.0, old),
-            None => std::fs::remove_file(&self.0),
-        };
-    }
+
+fn without_machine(lock: &str) -> String {
+    let lock = lock.replace("\r\n", "\n");
+    let keep = |part: &&str| !part.starts_with("name = \"retro-machine\"\n");
+    lock.split("[[package]]\n").filter(keep).collect::<Vec<_>>().join("[[package]]\n")
 }
 
 fn run() -> Result<i32, String> {
@@ -96,12 +95,12 @@ fn run() -> Result<i32, String> {
     }
     let machine_crate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/retro-amiga");
     c.arg("--config").arg(format!("patch.crates-io.retro-machine.path={:?}", machine_crate.display().to_string().replace('\\', "/")));
+    c.arg("--config").arg(format!("resolver.lockfile-path={:?}", lock(game)?.display().to_string().replace('\\', "/")));
     c.arg("--out").arg(result);
     if test {
         c.args(["--", "--frames", "30", "--check"]);
     }
     local(&mut c);
-    let _lock = Kept::lock(game);
     let status = c.status().map_err(|e| format!("cannot run cargo-amiga: {e}"))?;
     if status.success() && !test {
         list(result).map_err(|e| format!("{}: {e}", result.display()))?;
@@ -117,4 +116,10 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[test]
+fn the_machine_leaves_the_lock_file() {
+    let lock = "version = 4\r\n\r\n[[package]]\r\nname = \"a\"\r\n\r\n[[package]]\r\nname = \"retro-machine\"\r\n\r\n[[package]]\r\nname = \"z\"\r\n";
+    assert_eq!(without_machine(lock), "version = 4\n\n[[package]]\nname = \"a\"\n\n[[package]]\nname = \"z\"\n");
 }
