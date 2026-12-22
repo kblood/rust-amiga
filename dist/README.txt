@@ -37,8 +37,8 @@ traffic    The traffic rules of the same game, 24 cars in a small town, no windo
            "step 100: driven 1943.52 m, checksum 781be979"; step 1 ed6c27e4, step 10 74307a2b.
            Without an FPU it computes about 10 s before the first line. Options: cars=N steps=N.
 skiff      A real Bevy game, the example of bevy-retro: a hover sled, crystals and hunters. Enter starts,
-           arrow keys or WASD steer, Space boosts, Escape ends it; a joystick works too. Needs 32 MB.
-           skiff --frames 40 --check: no screen, ends with "last_picture=88e61ace".
+           arrow keys, WASD or the mouse steer, Space boosts, Escape ends it; a joystick works too. Needs 32 MB.
+           skiff --frames 40 --check: no screen, ends with "last_picture=ca6cd820".
            skiff --bench 200: plays by itself for 200 pictures and says how fast they were.
 my-game    The first game from bevy-retro's docs/START.md: a cube that turns, a line of text. Escape ends it.
            Needs 32 MB. my-game --frames 30 --check: no screen, ends with "last_picture=85933da1".
@@ -55,4 +55,5 @@ events     Prints what comes from keyboard and mouse until its window is closed.
 
 In the emulator vamos (amitools 0.10.2) selftest-040fpu shows four wrong groups and bounce-040fpu
 another checksum: its square root instructions FSSQRT and FDSQRT give wrong results. The same
-programs with a computed square root are right there.
+programs with a computed square root are right there. skiff-bigmig draws nothing but its sky and text
+in vamos for the same reason (last_picture=9bd04999).
