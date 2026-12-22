@@ -89,14 +89,13 @@ fn run() -> Result<i32, String> {
     let [game, result] = &folders[..] else { return Err("give the folder of the game and one for the result".into()) };
     let mut c = Command::new(tool()?);
     c.args(["amiga", if test { "run" } else { "build" }, "--release", "--manifest-path"]).arg(game.join("Cargo.toml"));
-    // The test runs in the emulator vamos, which wants flags of its own.
+    // The test runs in the emulator vamos, which wants flags of its own: that program stays out of `result`.
     if !test {
-        c.arg("--for").arg(machine.unwrap_or("bigmig".into()));
+        c.arg("--for").arg(machine.unwrap_or("bigmig".into())).arg("--out").arg(result);
     }
     let machine_crate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/retro-amiga");
     c.arg("--config").arg(format!("patch.crates-io.retro-machine.path={:?}", machine_crate.display().to_string().replace('\\', "/")));
     c.arg("--config").arg(format!("resolver.lockfile-path={:?}", lock(game)?.display().to_string().replace('\\', "/")));
-    c.arg("--out").arg(result);
     if test {
         c.args(["--", "--frames", "30", "--check"]);
     }

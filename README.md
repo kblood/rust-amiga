@@ -72,7 +72,9 @@ With the one-time steps above done, in the folder of the game:
     retro build amiga                 # the program and its files are in retro/amiga
     retro test amiga                  # thirty pictures in vamos, without a window; prints a checksum
 
-(`cargo install --path bevy-retro/tools/retro` gives you `retro`.) The first build compiles all of Bevy and takes long.
+(`cargo install --path bevy-retro/tools/retro` gives you `retro`.) The first build compiles all of Bevy, which can take
+half an hour; later ones compile only your game and link. Cargo's warning that the patch `retro-machine` "was not used" means
+nothing: it speaks of Rust's own library, which is compiled along. The test's program does not go into `retro/amiga`.
 `--cpu` takes the names of `--for` in the table above; without it you get the program for BigMig. Give it a machine with
 FPU: Bevy calculates everything in floats.
 
