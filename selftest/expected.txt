@@ -9,6 +9,7 @@ float64 18000 3c1b9cd932bd00c6
 convert 20000 5f76e45dcbb86613
 float-functions 6400 02b7f2239a61155d
 matrix 200 91bc330e9f43b185
+float-kept 1000 0f07bcf4a4de0e80
 float-text 1107 5bd02b347054ebe8
 text 628 7d6081bb6d683a6e
 memory 1510 1e92762754b73b19

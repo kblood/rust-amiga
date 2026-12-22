@@ -9,6 +9,7 @@ amitools 0.10.2.
 | `llvm-division` | LLVM, issue 253834 | 32-bit divisions close to each other overwrite a value still in use | same |
 | `llvm-float` | LLVM | no FPU instructions at all | same |
 | `gcc-auto-inc` | GCC 15.1 | `move.b -(a1),(a1,d0.l)` with `d0` meant for the old `a1`: `memmove` to a higher address copies to the wrong place | `-fno-auto-inc-dec` |
+| `gcc-saved-float` | GCC 15.1, with FPU | an `f32` or `f64` in FP0 or FP1 is saved around a call with `fmove.x fp0,(slot)` (twelve bytes); if it is only stored afterwards, `move.l (slot+8),...` takes the last bytes of the extended number instead of converting it | `-fno-caller-saves` |
 | `vamos-sqrt` | vamos | `FSSQRT` and `FDSQRT` give 2 as the square root of 2; `FSQRT` is right | programs for vamos are linked with `--sqrt=software`; those for real machines are not |
 | `vamos-add` | vamos | `FDADD` rounds twice, so the last bit is sometimes wrong | nothing; the self-test leaves out the one sum of this size |
 | `bigmig-single` | BigMig (MiSTer), December 2026 | FSADD, FSMUL, FSMOVE ... and FPCR = single do not round in the register, only `FMOVE.S` to memory does; double precision is right. Found with a fuller test on the machine itself; a real 68040 rounds | `--f32=stored` writes every `f32` result to memory and reads it back; not the default |

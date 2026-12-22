@@ -22,4 +22,8 @@ for flag in "" -fno-auto-inc-dec; do
     $cc -m68020 $flag -S -o gcc-auto-inc.s "$here/gcc-auto-inc.c"
     if grep -Eq 'move\.b -\((%a[0-7])\),\(\1,' gcc-auto-inc.s; then echo "gcc-auto-inc $flag: WRONG"; else echo "gcc-auto-inc $flag: right"; fi
 done
+for flag in "" -fno-caller-saves; do
+    $cc -m68040 $flag -S -o gcc-saved-float.s "$here/gcc-saved-float.c"
+    if grep -q 'fmove\.x %fp0,.*(%sp)' gcc-saved-float.s; then echo "gcc-saved-float $flag: WRONG"; else echo "gcc-saved-float $flag: right"; fi
+done
 for n in vamos-sqrt vamos-add; do $cc -m68040 -c -o $n.o "$here/$n.s"; run $n; done

@@ -292,6 +292,9 @@ fn real_main() -> Result<(), String> {
                 .arg("-fno-tree-loop-distribute-patterns")
                 // This pass makes `move.b -(%a2),(-1,%a2,%a5.l)` and means the old A2 on the right.
                 .arg("-fno-auto-inc-dec")
+                // Saving an FP register around a call writes twelve bytes; what is only stored later is then
+                // read from the wrong four of them (faults/gcc-saved-float.c).
+                .arg("-fno-caller-saves")
                 .args(["-fomit-frame-pointer", "-ffunction-sections", "-fdata-sections", "-fno-common", "-w"])
                 .args(&a.gcc_flags)
                 .arg("-c")

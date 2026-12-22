@@ -19,6 +19,7 @@ pub const GROUPS: &[Group] = &[
     ("convert", convert),
     ("float-functions", float_functions),
     ("matrix", matrix),
+    ("float-kept", float_kept),
     ("float-text", float_text),
     ("text", text),
     ("memory", memory),
@@ -281,6 +282,39 @@ fn matrix(v: &mut Values) {
                 v.f32(x);
             }
         }
+    }
+}
+
+macro_rules! kept {
+    ($name:ident, $t:ty) => {
+        /// More numbers alive across a call than the FPU has registers that survive one, and all
+        /// of them only stored afterwards.
+        #[inline(never)]
+        fn $name(out: &mut [$t; 10], more: &mut [Vec<u8>; 2], x: &[$t; 9]) {
+            let k = x[8] * x[8];
+            let y = [x[0] * k, x[1] * k, x[2] * k, x[3] * k, x[4] * k, x[5] * k, x[6] * k, x[7] * k];
+            more[0].fill(1);
+            out[8] = k;
+            more[1].fill(2);
+            out[..8].copy_from_slice(&y);
+            out[9] = more[0][0] as $t + more[1][0] as $t;
+        }
+    };
+}
+kept!(keep32, f32);
+kept!(keep64, f64);
+
+/// Floating-point numbers kept over a call (GCC saves and reads them wrongly without a flag).
+fn float_kept(v: &mut Values) {
+    let mut r = Random(16);
+    let mut more = [vec![0; 40], vec![0; 40]];
+    for _ in 0..50 {
+        let x: [f64; 9] = std::array::from_fn(|_| (r.next() >> 40) as f64 / 1000.0);
+        let (mut a, mut b) = ([0.0; 10], [0.0; 10]);
+        keep32(&mut a, &mut more, black_box(&x.map(|x| x as f32)));
+        keep64(&mut b, &mut more, black_box(&x));
+        a.into_iter().for_each(|x| v.f32(x));
+        b.into_iter().for_each(|x| v.f64(x));
     }
 }
 
