@@ -3,8 +3,8 @@
 usage: python tools/vamos-display.py [--card] [--events] VAMOS_OPTIONS -- PROGRAM ARGUMENTS
 vamos (amitools 0.10) has windows and screens, and can write them as PNG files:
   --display-backend png --display-output FOLDER
-This script adds the few functions it lacks: WriteChunkyPixels, LoadRGB32, BestModeIDA and WaitTOF
-of graphics.library, and with --card a cybergraphics.library, so that all screens are true colour.
+This script adds the few functions it lacks: WriteChunkyPixels, LoadRGB32, BestModeIDA, NextDisplayInfo
+and WaitTOF of graphics.library, and with --card a cybergraphics.library, so that all screens are true colour.
 --events types and clicks a little and then closes the window.
 """
 import pathlib
@@ -69,6 +69,14 @@ def BestModeIDA(self, ctx, tags):
     return 0x21000 if wish[4] <= 640 and wish[5] <= 512 and wish[8] <= 8 else INVALID
 
 
+MODES = {0x21000: (640, 512, 8), 0x50001000: (640, 480, 24), 0x50011000: (800, 600, 24), 0x50021000: (640, 480, 16), 0x50031000: (320, 200, 24)}
+
+
+def NextDisplayInfo(self, ctx, last_ID):
+    known = [m for m in MODES if m == 0x21000 or "cybergraphics.library" in vamos_libs] + [INVALID]
+    return known[0 if last_ID == INVALID else known.index(last_ID) + 1]
+
+
 def WaitTOF(self, ctx):
     pass
 
@@ -83,7 +91,7 @@ def keep(self, old=GraphicsLibrary.__init__):
 
 GraphicsLibrary.__init__ = keep
 
-for f in (WriteChunkyPixels, LoadRGB32, BestModeIDA, WaitTOF):
+for f in (WriteChunkyPixels, LoadRGB32, BestModeIDA, NextDisplayInfo, WaitTOF):
     setattr(GraphicsLibrary, f.__name__, f)
 
 
@@ -110,7 +118,6 @@ FD = """##base _CyberGfxBase
 ##bias 54
 ##public
 IsCyberModeID(displayID)(d0)
-BestCModeIDTagList(tags)(a0)
 ##bias 96
 GetCyberMapAttr(bitMap,attribute)(a0,d0)
 GetCyberIDAttr(attribute,displayID)(d0,d1)
@@ -124,7 +131,7 @@ UnLockBitMap(handle)(a0)
 
 
 class CyberGraphicsLibrary(LibImpl):
-    """A card with true colour modes of 640 x 480 pixels and 32 bits."""
+    """A card with some true colour modes; whatever is chosen has 640 x 480 pixels here."""
 
     lock = 0
 
@@ -132,18 +139,14 @@ class CyberGraphicsLibrary(LibImpl):
         return 41
 
     def IsCyberModeID(self, ctx, displayID):
-        return displayID == 0x50001000
-
-    def BestCModeIDTagList(self, ctx, tags):
-        wish = {t.get_tag() & 0xFFFF: t.get_data() for t in TagList(ctx.mem, tags)}
-        return 0x50001000 if wish[1] <= 640 and wish[2] <= 480 and wish[0] == 32 else INVALID
+        return displayID in MODES and displayID != 0x21000
 
     def GetCyberMapAttr(self, ctx, bitMap, attribute):
         return {0x80000007: 32, 0x80000008: 1}[attribute]
 
     def GetCyberIDAttr(self, ctx, attribute, displayID):
-        need(displayID == 0x50001000, "GetCyberIDAttr: unknown mode")
-        return {0x80000002: 640, 0x80000003: 480, 0x80000004: 32}[attribute]
+        need(self.IsCyberModeID(ctx, displayID), "GetCyberIDAttr: unknown mode")
+        return MODES[displayID][attribute - 0x80000002]
 
     def WritePixelArray(self, ctx, src, srcX, srcY, srcMod, rp, destX, destY, sizeX, sizeY, format):
         need(format == 2, "WritePixelArray: only RECTFMT_ARGB in this test")

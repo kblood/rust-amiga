@@ -1,0 +1,10 @@
+[package]
+name = "same-maths"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Gives a program on the PC the maths functions a Rust program has on the Amiga, so results can be compared bit by bit"
+
+[dependencies]
+# The same code that Rust's compiler_builtins gives programs for the Amiga.
+libm = { version = "=0.2.16", default-features = false }

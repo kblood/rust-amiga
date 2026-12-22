@@ -250,6 +250,41 @@ impl Dither {
     }
 }
 
+fn load_colors(screen: &mut Screen, count: usize, colors: impl Iterator<Item = [u32; 3]>) {
+    let table: Vec<u32> = [(count as u32) << 16].into_iter().chain(colors.flatten()).chain([0]).collect();
+    unsafe { LoadRGB32(&mut screen.view_port as *mut _ as _, table.as_ptr()) }
+}
+
+/// The graphics card's true colour modes of at least this size, the best one first: how good its
+/// colours are (0 is best), its pixels, its number, its depth. `BestCModeIDTagList` is meant for
+/// this, but in some systems it finds nothing, in others modes that are too small.
+unsafe fn card_modes(width: u32, height: u32) -> Vec<(u32, u32, u32, u32)> {
+    let mut modes = Vec::new();
+    let mut mode = INVALID_ID;
+    loop {
+        mode = NextDisplayInfo(mode);
+        if mode == INVALID_ID {
+            break;
+        }
+        if IsCyberModeID(mode) == 0 {
+            continue;
+        }
+        let [w, h, depth] = [CYBRIDATTR_WIDTH, CYBRIDATTR_HEIGHT, CYBRIDATTR_DEPTH].map(|what| GetCyberIDAttr(what, mode));
+        // 32 bits for each pixel are named 32 or 24.
+        let class = match depth {
+            24.. => 0,
+            16 => 1,
+            15 => 2,
+            _ => continue,
+        };
+        if w >= width && h >= height {
+            modes.push((class, w * h, mode, depth));
+        }
+    }
+    modes.sort_unstable();
+    modes
+}
+
 /// An open window, or a screen of the program's own.
 pub struct Display {
     open: *mut Open,
@@ -261,6 +296,10 @@ pub struct Display {
     depth: u32,
     /// `None` on a graphics card.
     dither: Option<Dither>,
+    /// The 256 colours the screen has now, if `show_indexed` has set them.
+    palette: Vec<u8>,
+    /// A picture of `show_indexed` in true colour.
+    true_color: Vec<u32>,
     steps: bool,
 }
 
@@ -296,18 +335,8 @@ impl Display {
         let (w, h) = (width as u32, height as u32);
         unsafe {
             if !CYBERGRAPHICS.get().is_null() {
-                for depth in [32, 24, 16, 15] {
-                    let wish = [tag(CYBRBIDTG_NominalWidth, w), tag(CYBRBIDTG_NominalHeight, h), tag(CYBRBIDTG_Depth, depth), TAG_END];
-                    let mode = BestCModeIDTagList(wish.as_ptr());
-                    // Old versions name modes with fewer colours or pixels than asked for.
-                    if mode == INVALID_ID
-                        || GetCyberIDAttr(CYBRIDATTR_DEPTH, mode) < 15
-                        || GetCyberIDAttr(CYBRIDATTR_WIDTH, mode) < w
-                        || GetCyberIDAttr(CYBRIDATTR_HEIGHT, mode) < h
-                    {
-                        continue;
-                    }
-                    open.open_screen(mode, GetCyberIDAttr(CYBRIDATTR_DEPTH, mode), w, h);
+                for (_, _, mode, depth) in card_modes(w, h) {
+                    open.open_screen(mode, depth, w, h);
                     if !open.screen.is_null() {
                         break;
                     }
@@ -404,9 +433,7 @@ impl Display {
                 } else {
                     let levels = Dither::levels(colors);
                     let count = levels.iter().product::<usize>();
-                    let table: Vec<u32> =
-                        [(count as u32) << 16].into_iter().chain(Dither::colors(levels).flatten()).chain([0]).collect();
-                    LoadRGB32(&mut screen.view_port as *mut _ as _, table.as_ptr());
+                    load_colors(screen, count, Dither::colors(levels));
                     dither = Some(Dither::new(levels, width));
                 }
             }
@@ -421,7 +448,7 @@ impl Display {
                 close(open as usize);
                 return Err(Error::Memory);
             }
-            Ok(Display { open, note, width, height, left, top, depth, dither, steps: false })
+            Ok(Display { open, note, width, height, left, top, depth, dither, palette: Vec::new(), true_color: Vec::new(), steps: false })
         }
     }
 
@@ -454,6 +481,12 @@ impl Display {
     /// If the picture is too small or does not have these lines.
     pub fn show_lines(&mut self, picture: &[u32], first: usize, count: usize) {
         assert!(first + count <= self.height && picture.len() >= self.width * self.height, "picture too small");
+        if !self.palette.is_empty() {
+            // Back to the colours for dithering; only a screen of 256 colours comes here.
+            self.palette.clear();
+            let levels = Dither::levels(256);
+            load_colors(unsafe { &mut *(*self.open).screen }, levels.iter().product(), Dither::colors(levels));
+        }
         let port = self.raster();
         let (w, left, top) = (self.width, self.left as i32, self.top as i32);
         match &mut self.dither {
@@ -469,6 +502,35 @@ impl Display {
                 }
             }
         }
+    }
+
+    /// Shows a picture of one byte for each pixel; `palette` has red, green and blue for each of the
+    /// 256 numbers. On a screen of the program's own with 256 colours it is shown as it is,
+    /// elsewhere it is turned into what [`show`](Display::show) takes.
+    ///
+    /// # Panics
+    /// If there are fewer than `width() * height()` pixels or fewer than 768 bytes of palette.
+    pub fn show_indexed(&mut self, picture: &[u8], palette: &[u8]) {
+        let (w, h) = (self.width, self.height);
+        let (picture, palette) = (&picture[..w * h], &palette[..768]);
+        let screen = unsafe { (*self.open).screen };
+        if self.depth == 8 && self.dither.is_some() && !screen.is_null() {
+            if self.palette != palette {
+                self.palette = palette.to_vec();
+                let color = |c: &[u8]| [c[0], c[1], c[2]].map(|v| v as u32 * 0x0101_0101);
+                load_colors(unsafe { &mut *screen }, 256, palette.chunks_exact(3).map(color));
+            }
+            let (left, top) = (self.left as i32, self.top as i32);
+            unsafe { WriteChunkyPixels(self.raster(), left, top, left + w as i32 - 1, top + h as i32 - 1, picture.as_ptr(), w as i32) }
+            return;
+        }
+        let colors: [u32; 256] =
+            core::array::from_fn(|i| (palette[i * 3] as u32) << 16 | (palette[i * 3 + 1] as u32) << 8 | palette[i * 3 + 2] as u32);
+        let mut all = core::mem::take(&mut self.true_color);
+        all.clear();
+        all.extend(picture.iter().map(|p| colors[*p as usize]));
+        self.show(&all);
+        self.true_color = all;
     }
 
     /// Lets `draw` write straight into the memory of the graphics card, the fastest way there is:

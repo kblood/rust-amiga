@@ -26,6 +26,7 @@ library! { [INTUITION.get()]
 library! { [GRAPHICS.get()]
     pub fn WaitTOF() = -270;
     pub fn ObtainBestPenA(map: *mut c_void = "a0", red: u32 = "d1", green: u32 = "d2", blue: u32 = "d3", tags: *const Tag = "a1") -> i32 = -840;
+    pub fn NextDisplayInfo(last: u32 = "d0") -> u32 = -732;
     pub fn LoadRGB32(port: *mut c_void = "a0", table: *const u32 = "a1") = -882;
     pub fn ReleasePen(map: *mut c_void = "a0", pen: u32 = "d0") = -948;
     pub fn GetBitMapAttr(map: *mut c_void = "a0", what: u32 = "d1") -> u32 = -960;
@@ -34,7 +35,7 @@ library! { [GRAPHICS.get()]
 }
 
 library! { [CYBERGRAPHICS.get()]
-    pub fn BestCModeIDTagList(tags: *const Tag = "a0") -> u32 = -60;
+    pub fn IsCyberModeID(mode: u32 = "d0") -> i32 = -54;
     pub fn GetCyberMapAttr(map: *mut c_void = "a0", what: u32 = "d0") -> u32 = -96;
     pub fn GetCyberIDAttr(what: u32 = "d0", mode: u32 = "d1") -> u32 = -102;
     pub fn WritePixelArray(pixels: *const c_void = "a0", from_x: u32 = "d0", from_y: u32 = "d1", row: u32 = "d2", port: *mut c_void = "a1", x: u32 = "d3", y: u32 = "d4", width: u32 = "d5", height: u32 = "d6", format: u32 = "d7") -> u32 = -126;
@@ -95,9 +96,6 @@ pub const BIDTAG_NominalWidth: u32 = USER + 4;
 pub const BIDTAG_NominalHeight: u32 = USER + 5;
 pub const BIDTAG_Depth: u32 = USER + 8;
 
-pub const CYBRBIDTG_Depth: u32 = USER + 0x50000;
-pub const CYBRBIDTG_NominalWidth: u32 = USER + 0x50001;
-pub const CYBRBIDTG_NominalHeight: u32 = USER + 0x50002;
 pub const CYBRMATTR_DEPTH: u32 = USER + 7;
 pub const CYBRMATTR_ISCYBERGFX: u32 = USER + 8;
 pub const CYBRIDATTR_WIDTH: u32 = USER + 2;
