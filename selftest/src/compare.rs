@@ -231,6 +231,10 @@ fn float_functions(v: &mut Values) {
             (libm::hypot(x, y), x.hypot(y)),
             (libm::fmod(x, y), x % y),
             (libm::fma(x, y, 1.0), x.mul_add(y, 1.0)),
+            (libm::exp2(x), x.exp2()),
+            (libm::log2(y), y.log2()),
+            (libm::cbrt(x), x.cbrt()),
+            (libm::rint(x * 4.0), (x * 4.0).round_ties_even()),
         ];
         for (a, b) in pairs {
             v.f64(a);
@@ -244,6 +248,12 @@ fn float_functions(v: &mut Values) {
             (libm::logf(y), y.ln()),
             (libm::powf(y, x / 4.0), y.powf(x / 4.0)),
             (libm::fmodf(x, y), x % y),
+            (libm::tanf(x), x.tan()),
+            (libm::exp2f(x), x.exp2()),
+            (libm::log2f(y), y.log2()),
+            (libm::cbrtf(x), x.cbrt()),
+            (libm::rintf(x * 4.0), (x * 4.0).round_ties_even()),
+            (libm::roundf(x * 4.0), (x * 4.0).round()),
         ];
         for (a, b) in pairs {
             v.f32(a);

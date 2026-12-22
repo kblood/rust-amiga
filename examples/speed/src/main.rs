@@ -88,6 +88,25 @@ fn main() {
         to.cast::<u8>().write(from.cast::<u8>().read());
         to.cast::<u8>().add(1).copy_from_nonoverlapping(from.cast::<u8>().add(1), BYTES - 1)
     });
+    println!("small pieces from the library: nanoseconds");
+    let mut small = |name: &str, to: usize, from: usize, n: usize| {
+        let (to, from, n) = black_box((to, from, n));
+        // SAFETY: far inside both areas.
+        let (to, from) = unsafe { (b.0.as_mut_ptr().cast::<u8>().add(to), a.0.as_ptr().cast::<u8>().add(from)) };
+        let t = time(|| (0..1000).for_each(|_| unsafe { black_box(to).copy_from_nonoverlapping(black_box(from), black_box(n)) }));
+        // SAFETY: as above.
+        let right = unsafe { std::slice::from_raw_parts(to, n) == std::slice::from_raw_parts(from, n) };
+        say(name, t.as_nanos() / 1000, right);
+        let t = time(|| (0..1000).for_each(|_| unsafe { black_box(to).write_bytes(7, black_box(n)) }));
+        // SAFETY: as above.
+        say("  the same, cleared", t.as_nanos() / 1000, unsafe { std::slice::from_raw_parts(to, n) }.iter().all(|v| *v == 7));
+    };
+    small("7 bytes", 0, 0, 7);
+    small("16 bytes", 0, 0, 16);
+    small("24 bytes", 4, 8, 24);
+    small("24 bytes, odd source", 4, 9, 24);
+    small("60 bytes", 4, 8, 60);
+    small("200 bytes", 4, 8, 200);
     println!("64 by 32 bits: nanoseconds");
     let library = |low: u32, high: u32, by: u32| (((high as u64) << 32 | low as u64) / by as u64) as u32;
     let right = numbers(library);

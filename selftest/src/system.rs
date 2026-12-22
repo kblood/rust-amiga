@@ -17,6 +17,7 @@ pub const CHECKS: &[Check] = &[
     ("paths", paths),
     ("environment", environment),
     ("time", time),
+    ("copy and clear", memory),
     ("threads", threads),
     ("channels", channels),
     ("locks", locks),
@@ -187,6 +188,35 @@ fn time() -> Result<(), String> {
     let s = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     // An Amiga without a clock starts at 1978.
     same("after 1978", s >= 252_460_800, true)
+}
+
+/// Copies and clears pieces of many lengths at many addresses, also over themselves.
+fn memory() -> Result<(), String> {
+    const ALL: usize = 1400;
+    use std::hint::black_box;
+    let first: Vec<u8> = (0..ALL as u32).map(|i| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8).collect();
+    let (mut a, mut right) = (first.clone(), first.clone());
+    for n in (0..40).chain([63, 64, 65, 127, 511, 512, 519, 600]) {
+        for (t, f) in (0..4).flat_map(|t| (0..4).map(move |f| (t, f))) {
+            // Apart, a little below, a little above, far above.
+            for (to, from) in [(t + 8, f + 700), (t + 8, f + 16), (f + 16, t + 8), (t + 700, f + 8)] {
+                let (n, to, from) = black_box((n, to, from));
+                a.copy_within(from..from + n, to);
+                // One byte after the other.
+                (0..n).for_each(|i| right[black_box(to + i)] = first[from + i]);
+                same(&format!("{n} bytes from {from} to {to}"), a == right, true)?;
+                (0..n).for_each(|i| (a[black_box(to + i)], right[black_box(to + i)]) = (first[to + i], first[to + i]));
+            }
+        }
+        for to in 8..12 {
+            let (n, value) = black_box((n, n as u8 ^ 0xA5));
+            a[to..to + n].fill(value);
+            (0..n).for_each(|i| right[black_box(to + i)] = value);
+            same(&format!("{n} bytes cleared at {to}"), a == right, true)?;
+            (0..n).for_each(|i| (a[black_box(to + i)], right[black_box(to + i)]) = (first[to + i], first[to + i]));
+        }
+    }
+    same("nothing else has changed", (a == first, right == first), (true, true))
 }
 
 fn threads() -> Result<(), String> {

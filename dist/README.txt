@@ -15,7 +15,7 @@ city.oca belongs to the programs beside it: older ones cannot read it, nor these
 
 selftest   Compares 22 groups of results (numbers, text, sorting, hash maps, atomics ...) with those
            a PC computed, and tests files, folders, time, threads and locks. Prints one line for each
-           test; returns 0 only if all 34 are right, else 10. Silent, no window. Writes only to
+           test; returns 0 only if all 35 are right, else 10. Silent, no window. Writes only to
            the current folder and removes what it wrote. Allow 180 s on a 2.6 MIPS machine.
 hello      Smallest program (no std): prints its arguments and a sorted list.
 hello-std  An ordinary Rust program: arguments, current folder, a hash map.

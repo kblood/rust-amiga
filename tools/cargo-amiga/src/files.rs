@@ -12,6 +12,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("std/src/sys/pal/amigaos/rt/clock.rs", include_str!("../../../crates/amiga/src/rt/clock.rs")),
     ("std/src/sys/pal/amigaos/rt/console.rs", include_str!("../../../crates/amiga/src/rt/console.rs")),
     ("std/src/sys/pal/amigaos/rt/heap.rs", include_str!("../../../crates/amiga/src/rt/heap.rs")),
+    ("std/src/sys/pal/amigaos/rt/mem.rs", include_str!("../../../crates/amiga/src/rt/mem.rs")),
     ("std/src/sys/pal/amigaos/rt/mod.rs", include_str!("../../../crates/amiga/src/rt/mod.rs")),
     ("std/src/sys/pal/amigaos/rt/os.rs", include_str!("../../../crates/amiga/src/rt/os.rs")),
     ("std/src/sys/pal/amigaos/rt/own.rs", include_str!("../../../crates/amiga/src/rt/own.rs")),

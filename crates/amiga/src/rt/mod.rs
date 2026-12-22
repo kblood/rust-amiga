@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod console;
 pub mod heap;
+mod mem;
 pub mod os;
 pub mod own;
 pub mod start;
