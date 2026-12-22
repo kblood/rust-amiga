@@ -58,6 +58,36 @@ An existing project needs no change: the same commands work in its folder. What 
 Files: a program finds what lies beside it as `PROGDIR:name`, wherever it was started from; a name without `PROGDIR:`
 is looked for in the Shell's current folder.
 
+### A Bevy game
+
+The repository `bevy-retro` makes one Bevy project run on the PC, on DOS and on the Amiga. Its
+`docs/START.md` leads from an empty folder to a game, `docs/BEVY.md` says what of Bevy works. Put it beside this one:
+
+    bevy-retro/
+    rust-amiga/
+    my-game/
+
+With the one-time steps above done, in the folder of the game:
+
+    retro build amiga                 # the program and its files are in retro/amiga
+    retro test amiga                  # thirty pictures in vamos, without a window; prints a checksum
+
+(`cargo install --path bevy-retro/tools/retro` gives you `retro`.) The first build compiles all of Bevy and takes long.
+`--cpu` takes the names of `--for` in the table above; without it you get the program for BigMig. Give it a machine with
+FPU: Bevy calculates everything in floats.
+
+What the game finds on an Amiga (`crates/retro-amiga`):
+
+| | |
+|---|---|
+| Picture | an own screen with 256 colours, on the graphics card if there is one, else on the Amiga's own graphics; drawn by the processor |
+| Keyboard, mouse | yes |
+| Joystick, CD32 pad | in the second port; pad 0 for Bevy |
+| `Sound` | the four voices of Paula |
+| Files | the folder `assets` beside the program |
+
+Every game takes the words `--size`, `--bench`, `--frames`, `--check`, `--log` and `--picture` that `docs/START.md` explains.
+
 ### Which crates work
 
 Everything in Rust alone that is content with `std`, as long as it does not want the network, other programs or

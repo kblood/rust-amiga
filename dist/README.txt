@@ -11,6 +11,7 @@ Name ending in  runs on
                 writes them to memory. These programs write and read back each 32-bit result.
                 The -040fpu ones go wrong there (traffic places no cars), except city and
                 hello, which have no such numbers.
+city.oca belongs to the programs beside it: older ones cannot read it, nor these an older file.
 
 selftest   Compares 22 groups of results (numbers, text, sorting, hash maps, atomics ...) with those
            a PC computed, and tests files, folders, time, threads and locks. Prints one line for each
@@ -22,19 +23,23 @@ bounce     A ball in a window. Options: screen, 640x480 (a size), frames=100, bl
            bounce frames=5 ends with "checksum 193a735a" if all is right.
 cube       Textured cubes, drawn by the processor. Same options; cube frames=5: checksum 36d915f6.
            cube blind frames=20 measures the drawing alone.
-city       A flight through a city (city.oca must lie beside it; whole numbers only, so there is no
-           -bigmig version). city: in a window; city screen: on a screen of its own; Escape ends it.
+city       A flight through a city (city.oca must lie beside it; whole numbers only: city-bigmig
+           and city-040fpu compute the same). city: in a window; city screen: on a screen of its own; Escape ends it.
            Options: low (fewer details), pictures=100, 160x120 (a size).
            city test: 12 pictures of 320x240, shows none, one line with a checksum for each;
-           ends with "16 bits 685faeec" and "checksum 5a5435d2". city test low: 36e87922.
+           ends with "16 bits d71ee8d3" and "checksum 8091d373". city test low: d6caf515, cea9fd87.
 town       Both together with Bevy's entities: cars and people move through the drawn city, the camera
            flies along a street and round a junction. Needs city.oca and lanes.json beside it. Options
-           as for city, and cars=N (32). town test ends with "checksum a32e8d0b" and
-           "32 cars, checksum 5e759919"; its column "step ms" is ten steps of the game (one second),
+           as for city, and cars=N (32). town test ends with "checksum aa7620a9" and
+           "32 cars, checksum 5e759919"; town test low: 40948c93, the same cars. Its column "step ms" is ten steps of the game (one second),
            "ms" the drawing.
 traffic    The traffic rules of the same game, 24 cars in a small town, no window. Ends with
            "step 100: driven 1943.52 m, checksum 781be979"; step 1 ed6c27e4, step 10 74307a2b.
            Without an FPU it computes about 10 s before the first line. Options: cars=N steps=N.
+skiff      A real Bevy game, the example of bevy-retro: a hover sled, crystals and hunters. Enter starts,
+           arrow keys or WASD steer, Space boosts, Escape ends it; a joystick works too. Needs 32 MB.
+           skiff --frames 40 --check: no screen, ends with "last_picture=88e61ace".
+           skiff --bench 200: plays by itself for 200 pictures and says how fast they were.
 bevy-ecs   The entity system of the game engine Bevy, no window. Checksum f51cdf9491b612f5.
 bevy-balls Balls that bounce, made with Bevy (app, time, states, events, transforms), in a window.
            bevy-balls frames=50 shows nothing and ends with
