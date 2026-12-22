@@ -53,7 +53,11 @@ fn nightly() -> Option<(PathBuf, PathBuf, String)> {
     }
     let rustc: PathBuf = std::env::var_os("RUSTC").unwrap_or("rustc".into()).into();
     if let Some(v) = output(&rustc, &["-V"]).filter(|v| v.contains("nightly") || v.contains("-dev")) {
-        return Some((std::env::var_os("CARGO").unwrap_or("cargo".into()).into(), rustc, v));
+        // Not rustup's stand-ins of the same names: those would obey a `rust-toolchain.toml` in a crate they compile.
+        let bin = PathBuf::from(output(&rustc, &["--print", "sysroot"])?).join("bin");
+        let real = |tool: &str, other: PathBuf| Some(bin.join(format!("{tool}{EXE}"))).filter(|p| p.exists()).unwrap_or(other);
+        let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into()).into();
+        return Some((real("cargo", cargo), real("rustc", rustc), v));
     }
     by_name(find("nightly")?)
 }
