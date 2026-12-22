@@ -53,6 +53,7 @@ struct Args {
     no_cas: bool,
     soft_float: bool,
     soft_sqrt: bool,
+    stored_f32: bool,
     stack: u32,
     part_size: usize,
     symbols: bool,
@@ -67,6 +68,8 @@ const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give 
   --gcc-opt=-O2                   GCC's optimisation
   --gcc-flag=FLAG                 any other flag for GCC
   --sqrt=fpu|software             software for vamos, whose FSSQRT and FDSQRT are wrong
+  --f32=fpu|stored                stored for BigMig, whose FPU rounds f32 results only when it writes them
+                                  to memory; a real 68040 needs it not (default fpu)
   --atomics=cas|forbid            how 32-bit atomics are done (default cas)
   --stack=BYTES                   stack the program gives itself (default 1048576)
   --part-size=BYTES               C text GCC gets at once in a large program (default 3145728)
@@ -91,6 +94,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         no_cas: false,
         soft_float: false,
         soft_sqrt: false,
+        stored_f32: false,
         stack: 1 << 20,
         part_size: PART,
         symbols: false,
@@ -127,6 +131,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--atomics" => a.no_cas = v == "forbid",
             "--fpu" => a.soft_float = v == "no",
             "--sqrt" => a.soft_sqrt = v == "software",
+            "--f32" => a.stored_f32 = v == "stored",
             "--stack" => a.stack = v.parse().map_err(|_| "--stack needs a number of bytes")?,
             "--part-size" => a.part_size = v.parse().map_err(|_| "--part-size needs a number of bytes")?,
             "--symbols" => a.symbols = true,
@@ -253,6 +258,9 @@ fn real_main() -> Result<(), String> {
         )?;
         let ir = std::fs::read_to_string(file("all.ll")).map_err(|e| e.to_string())?;
         let mut header = String::from(if a.no_cas { "#define AMIGA_NO_CAS\n" } else { "" });
+        if a.stored_f32 && !a.soft_float {
+            header.push_str("#define IR2C_F32_STORED\n");
+        }
         if a.soft_sqrt {
             header.push_str(
                 "float soft_sqrtf(float) __asm__(\"sqrtf\"); double soft_sqrt(double) __asm__(\"sqrt\");\n\

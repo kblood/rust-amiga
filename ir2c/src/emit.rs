@@ -238,6 +238,11 @@ fn cbits(n: u32) -> u32 {
     }
 }
 
+/// The C expression `e` of type `t`, rounded where an f32 result may have more digits than that.
+fn single(t: &Ty, e: &str) -> String {
+    if *t == Ty::F32 { format!("single({e})") } else { e.into() }
+}
+
 fn fsuffix(t: &Ty) -> Res<(&'static str, &'static str)> {
     match t {
         Ty::F32 => Ok(("32", "f")),
@@ -649,7 +654,7 @@ impl<'a, 'm> Func<'a, 'm> {
                 }
                 _ => return Err("integer operation on floats".into()),
             };
-            return Ok(format!("{a} {c} {b}"));
+            return Ok(single(t, &format!("{a} {c} {b}")));
         }
         let Ty::Int(n) = *t else { return Err(format!("{o:?} on {t:?}")) };
         let c = cbits(n);
@@ -807,7 +812,7 @@ impl<'a, 'm> Func<'a, 'm> {
                     Self::cut(&format!("(u{k})(i{k}){}", Self::sx(v, *a)), *b)
                 }
             }
-            (CastOp::FpTrunc | CastOp::FpExt, _, _) => format!("({ct}){v}"),
+            (CastOp::FpTrunc | CastOp::FpExt, _, _) => single(to, &format!("({ct}){v}")),
             (CastOp::FpToUi | CastOp::FpToSi, _, Ty::Int(n)) => {
                 let signed = o == CastOp::FpToSi;
                 match cbits(*n) {
@@ -833,11 +838,11 @@ impl<'a, 'm> Func<'a, 'm> {
                     let f = self.cx.lib(&format!("__float{}ti{k}f", if signed { "" } else { "un" }), &ct, &["u128"]);
                     format!("{f}({v})")
                 } else if o == CastOp::SiToFp {
-                    format!("({ct}){}", Self::sx(v, *n))
+                    single(to, &format!("({ct}){}", Self::sx(v, *n)))
                 } else if cbits(*n) < 32 {
                     format!("({ct})(i32){v}")
                 } else {
-                    format!("({ct}){v}")
+                    single(to, &format!("({ct}){v}"))
                 }
             }
             (CastOp::PtrToInt, _, Ty::Int(n)) => {
@@ -1688,10 +1693,11 @@ impl<'a, 'm> Func<'a, 'm> {
         if matches!(t0, Ty::F32 | Ty::F64) {
             let (w, s) = fsuffix(&t0)?;
             let ft = format!("f{w}");
-            for f in ["fabs", "sqrt"] {
-                if is(f) {
-                    return set(self, &format!("__builtin_{f}{s}({})", a[0]));
-                }
+            if is("fabs") {
+                return set(self, &format!("__builtin_fabs{s}({})", a[0]));
+            }
+            if is("sqrt") {
+                return set(self, &single(&t0, &format!("__builtin_sqrt{s}({})", a[0])));
             }
             if is("copysign") {
                 return set(self, &format!("copysign{w}({}, {})", a[0], a[1]));
@@ -1705,10 +1711,11 @@ impl<'a, 'm> Func<'a, 'm> {
                 }
             }
             if is("fmuladd") {
-                return set(self, &format!("{} * {} + {}", a[0], a[1], a[2]));
+                let product = single(&t0, &format!("{} * {}", a[0], a[1]));
+                return set(self, &single(&t0, &format!("{product} + {}", a[2])));
             }
             if is("powi") {
-                return set(self, &format!("{}({}, (i32){})", if w == "32" { "POWI32" } else { "powi64" }, a[0], a[1]));
+                return set(self, &format!("powi{w}({}, (i32){})", a[0], a[1]));
             }
             if is("canonicalize") || is("arithmetic.fence") {
                 return set(self, &a[0]);

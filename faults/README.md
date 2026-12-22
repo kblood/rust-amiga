@@ -11,11 +11,15 @@ amitools 0.10.2.
 | `gcc-auto-inc` | GCC 15.1 | `move.b -(a1),(a1,d0.l)` with `d0` meant for the old `a1`: `memmove` to a higher address copies to the wrong place | `-fno-auto-inc-dec` |
 | `vamos-sqrt` | vamos | `FSSQRT` and `FDSQRT` give 2 as the square root of 2; `FSQRT` is right | programs for vamos are linked with `--sqrt=software`; those for real machines are not |
 | `vamos-add` | vamos | `FDADD` rounds twice, so the last bit is sometimes wrong | nothing; the self-test leaves out the one sum of this size |
+| `bigmig-single` | BigMig (MiSTer), December 2026 | FSADD, FSMUL, FSMOVE ... and FPCR = single do not round in the register, only `FMOVE.S` to memory does; double precision is right. Found with a fuller test on the machine itself; a real 68040 rounds | `--f32=stored` writes every `f32` result to memory and reads it back; not the default |
 
 Also seen, without a file here:
 
 - GCC turns the loops inside `memcpy` and `memset` into calls of `memcpy` and `memset`: they must be compiled
   with `-fno-tree-loop-distribute-patterns`.
+- vamos ignores FPCR = single for FADD (`bigmig-single` returns 8 there).
+- In BigMig's Picasso96 `BestCModeIDTagList` finds no mode, whatever the wish. `amiga::display` walks
+  `NextDisplayInfo` instead.
 - vamos: `timer.device` answers a request to wait at once; `Rename` onto an existing file gives error 202
   instead of 203.
 - cargo does not notice changes in the standard library's sources. `cargo-amiga` therefore writes a checksum

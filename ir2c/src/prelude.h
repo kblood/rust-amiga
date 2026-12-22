@@ -30,6 +30,12 @@ INL u32 f32_bits(f32 x) { pun32 p; p.f = x; return p.i; }
 INL f32 bits_f32(u32 x) { pun32 p; p.i = x; return p.f; }
 INL u64 f64_bits(f64 x) { pun64 p; p.f = x; return p.i; }
 INL f64 bits_f64(u64 x) { pun64 p; p.i = x; return p.f; }
+/* Round every f32 result that may have more digits. C does so already; the memory is for processors that do not. */
+#ifdef IR2C_F32_STORED
+INL f32 single(f32 x) { __asm__("" : "+m"(x)); return x; }
+#else
+#define single(x) (x)
+#endif
 
 /* ---- 128-bit integers, which GCC lacks on 32-bit machines ---- */
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -168,13 +174,21 @@ INL f32 copysign32(f32 a, f32 b) { return bits_f32((f32_bits(a) & 0x7fffffff) | 
 INL f64 copysign64(f64 a, f64 b) {
     return bits_f64((f64_bits(a) & 0x7fffffffffffffffULL) | (f64_bits(b) & 0x8000000000000000ULL));
 }
-INL f64 powi64(f64 x, i32 n) {
-    u32 e = n < 0 ? 0u - (u32)n : (u32)n;
-    f64 r = 1;
-    for (; e; e >>= 1, x *= x) if (e & 1) r *= x;
-    return n < 0 ? 1 / r : r;
+/* As compiler-rt does it, step by step in the type itself: other ways give other last bits. */
+#define POWI(T, S, ROUND) \
+INL T powi##S(T x, i32 n) { \
+    u32 e = n < 0 ? 0u - (u32)n : (u32)n; \
+    T r = 1; \
+    _Pragma("GCC unroll 32") \
+    while (e) { \
+        if (e & 1) r = ROUND(r * x); \
+        if (e >>= 1) x = ROUND(x * x); \
+    } \
+    return n < 0 ? ROUND(1 / r) : r; \
 }
-#define POWI32(x, n) ((f32)powi64((x), (n)))
+POWI(f32, 32, single)
+POWI(f64, 64, )
+#undef POWI
 
 /* ---- atomics ----
    A target's own header may define IR2C_LOCK/IR2C_UNLOCK (keep every other thread away) and
