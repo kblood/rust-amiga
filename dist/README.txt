@@ -40,6 +40,8 @@ skiff      A real Bevy game, the example of bevy-retro: a hover sled, crystals a
            arrow keys or WASD steer, Space boosts, Escape ends it; a joystick works too. Needs 32 MB.
            skiff --frames 40 --check: no screen, ends with "last_picture=88e61ace".
            skiff --bench 200: plays by itself for 200 pictures and says how fast they were.
+my-game    The first game from bevy-retro's docs/START.md: a cube that turns, a line of text. Escape ends it.
+           Needs 32 MB. my-game --frames 30 --check: no screen, ends with "last_picture=707d69f9".
 bevy-ecs   The entity system of the game engine Bevy, no window. Checksum f51cdf9491b612f5.
 bevy-balls Balls that bounce, made with Bevy (app, time, states, events, transforms), in a window.
            bevy-balls frames=50 shows nothing and ends with
