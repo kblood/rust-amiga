@@ -1,0 +1,20 @@
+[package]
+name = "cargo-amiga"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Builds Rust programs for AmigaOS on 68k: `cargo amiga` and the linker `amiga-ld`"
+
+[[bin]]
+name = "cargo-amiga"
+path = "src/cargo.rs"
+
+[[bin]]
+name = "amiga-ld"
+path = "src/main.rs"
+
+[dependencies]
+ir2c = { path = "../../ir2c" }
+
+[profile.release]
+debug = false

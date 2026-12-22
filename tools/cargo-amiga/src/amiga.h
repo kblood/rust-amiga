@@ -42,3 +42,28 @@ __asm__(
     "amiga_main_sp: .skip 4\n"
     "amiga_main_swap: .skip 4\n"
     " .text");
+
+/* void amiga_call_thread(void (*f)(void *), void *data, void **sp) calls f(data) and keeps the stack
+   pointer in *sp; amiga_leave_thread(*sp) ends that call from anywhere below. */
+__asm__(
+    ".section .text.amiga_call_thread,\"ax\"\n .balign 4\n"
+    " .globl amiga_call_thread, amiga_leave_thread\n"
+    "amiga_call_thread:\n"
+    " movem.l %d2-%d7/%a2-%a6,-(%sp)\n"
+    " fmovem.x %fp2-%fp7,-(%sp)\n"
+    " move.l 120(%sp),%a1\n"
+    " move.l 124(%sp),%d0\n"
+    " move.l 128(%sp),%a0\n"
+    " move.l %sp,(%a0)\n"
+    " move.l %d0,-(%sp)\n"
+    " jsr (%a1)\n"
+    "amiga_thread_left:\n"
+    " addq.l #4,%sp\n"
+    " fmovem.x (%sp)+,%fp2-%fp7\n"
+    " movem.l (%sp)+,%d2-%d7/%a2-%a6\n"
+    " rts\n"
+    "amiga_leave_thread:\n"
+    " move.l 4(%sp),%a0\n"
+    " lea -4(%a0),%sp\n"
+    " jra amiga_thread_left\n"
+    " .text");

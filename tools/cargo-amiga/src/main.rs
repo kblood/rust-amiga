@@ -53,7 +53,8 @@ const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give 
   --symbols                       write symbols into the executable
   --save-temps                    keep the files in between, next to the output
   --verbose
-Environment: AMIGA_GCC = the m68k ELF GCC to use; AMIGA_LLVM_BIN = folder with opt and llvm-link.";
+Environment: AMIGA_GCC = the m68k ELF GCC to use; AMIGA_LLVM_BIN = folder with opt and llvm-link;
+AMIGA_LD_FLAGS = more of the options above, without making cargo build everything again.";
 
 fn parse(argv: Vec<String>) -> Result<Args, String> {
     let mut a = Args {
@@ -166,7 +167,8 @@ fn is_bitcode(d: &[u8]) -> bool {
 }
 
 fn real_main() -> Result<(), String> {
-    let a = parse(std::env::args().skip(1).collect())?;
+    let more = std::env::var("AMIGA_LD_FLAGS").unwrap_or_default();
+    let a = parse(std::env::args().skip(1).chain(more.split_whitespace().map(String::from)).collect())?;
     let tmp = PathBuf::from(format!("{}.link", a.out.display()));
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let file = |n: &str| tmp.join(n);

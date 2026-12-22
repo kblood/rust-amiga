@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "amiga-ld"
+name = "cargo-amiga"
 version = "0.1.0"
 dependencies = [
  "ir2c",

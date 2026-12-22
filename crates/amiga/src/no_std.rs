@@ -1,5 +1,5 @@
 //! Console, arguments, allocator and panic handler for programs without `std`.
-use crate::rt::{clock, console, heap, start};
+use crate::rt::{clock, console, heap, start, task};
 use alloc::string::String;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::{CStr, c_char};
@@ -72,7 +72,7 @@ macro_rules! println {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     println!("{info}");
-    start::exit(20)
+    task::exit(20)
 }
 
 /// What `main` may return.
@@ -116,7 +116,7 @@ macro_rules! main {
 
 /// Ends the program. AmigaOS calls 5 a warning, 10 an error and 20 a failure.
 pub fn exit(code: i32) -> ! {
-    start::exit(code)
+    task::exit(code)
 }
 
 /// The program's name and its arguments, taken as Latin-1 as AmigaOS writes them.
@@ -141,5 +141,5 @@ impl Instant {
 
 /// Lets other tasks run for this time.
 pub fn sleep(d: core::time::Duration) {
-    clock::sleep(d.as_nanos() as u64)
+    task::sleep(d.as_nanos() as u64)
 }

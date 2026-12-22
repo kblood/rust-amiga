@@ -14,6 +14,13 @@ fn window() -> Bptr {
     w
 }
 
+pub(super) fn output_if_any() -> Bptr {
+    unsafe { Output() }
+}
+pub(super) fn input_if_any() -> Bptr {
+    unsafe { Input() }
+}
+
 pub fn output() -> Bptr {
     match unsafe { Output() } {
         0 => window(),

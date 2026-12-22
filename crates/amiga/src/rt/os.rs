@@ -43,9 +43,14 @@ pub fn exec() -> *mut c_void {
     unsafe { *core::hint::black_box(4 as *const *mut c_void) }
 }
 
-pub static DOS: Base = Base::new();
+unsafe extern "C" {
+    /// In `start.rs`, or in `std`.
+    #[link_name = "amiga_dos_base"]
+    pub safe static DOS: Base;
+}
 
 /// Base address of an open library. Written once at the start.
+#[repr(transparent)]
 pub struct Base(core::sync::atomic::AtomicPtr<c_void>);
 impl Base {
     pub const fn new() -> Self {

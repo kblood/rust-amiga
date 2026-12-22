@@ -28,7 +28,7 @@ library! { [TIMER.get()]
     fn GetSysTime(value: *mut [u32; 2] = "a0") = -66;
 }
 
-fn open() -> bool {
+pub(super) fn open() -> bool {
     if !TIMER.get().is_null() {
         return true;
     }
@@ -79,26 +79,51 @@ pub fn system_time() -> (u32, u32) {
 /// From 1 January 1970 to 1 January 1978.
 pub const UNIX_SECONDS: u64 = 252_460_800;
 
-/// Lets other tasks run for this time.
-pub fn sleep(nanos: u64) {
-    unsafe {
-        let micros = nanos.div_ceil(1000);
-        if micros == 0 || !open() {
-            return;
-        }
-        let port = CreateMsgPort();
-        let r = CreateIORequest(port, size_of::<TimeRequest>() as u32) as *mut TimeRequest;
-        if !r.is_null() {
+/// A request to timer.device that signals the running task after some time.
+pub struct Timer {
+    port: *mut MsgPort,
+    request: *mut TimeRequest,
+}
+impl Timer {
+    pub fn start(nanos: u64) -> Option<Timer> {
+        unsafe {
+            if !open() {
+                return None;
+            }
+            let port = CreateMsgPort();
+            let r = CreateIORequest(port, size_of::<TimeRequest>() as u32) as *mut TimeRequest;
+            if r.is_null() {
+                if !port.is_null() {
+                    DeleteMsgPort(port);
+                }
+                return None;
+            }
+            let micros = nanos.div_ceil(1000);
             (*r).device = (*REQUEST).device;
             (*r).unit = (*REQUEST).unit;
             (*r).command = TR_ADDREQUEST;
-            (*r).seconds = (micros / 1_000_000).min(u32::MAX as u64) as u32;
+            (*r).seconds = (micros / 1_000_000).min(i32::MAX as u64) as u32;
             (*r).micros = (micros % 1_000_000) as u32;
-            DoIO(r as _);
-            DeleteIORequest(r as _);
+            SendIO(r as _);
+            Some(Timer { port, request: r })
         }
-        if !port.is_null() {
-            DeleteMsgPort(port);
+    }
+    pub fn signal(&self) -> u32 {
+        1 << unsafe { (*self.port).sig_bit }
+    }
+    pub fn done(&self) -> bool {
+        unsafe { !CheckIO(self.request as _).is_null() }
+    }
+}
+impl Drop for Timer {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.done() {
+                AbortIO(self.request as _);
+            }
+            WaitIO(self.request as _);
+            DeleteIORequest(self.request as _);
+            DeleteMsgPort(self.port);
         }
     }
 }

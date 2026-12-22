@@ -6,7 +6,9 @@ pub mod clock;
 pub mod console;
 pub mod heap;
 pub mod os;
+pub mod own;
 pub mod start;
+pub mod task;
 
 /// Set as soon as the program starts a second task.
 pub static MANY_TASKS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

@@ -2,6 +2,7 @@
 use super::os::*;
 use core::ptr::{addr_of, addr_of_mut, null, null_mut};
 
+#[allow(non_upper_case_globals)]
 unsafe extern "C" {
     fn main(argc: i32, argv: *const *const u8) -> i32;
     /// Set by `amiga-ld --stack=BYTES`.
@@ -11,6 +12,14 @@ unsafe extern "C" {
     /// Ends the call `amiga_on_stack` has made, from anywhere.
     fn amiga_leave(code: i32) -> !;
 }
+
+pub(super) fn leave(code: i32) -> ! {
+    unsafe { amiga_leave(code) }
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+static amiga_dos_base: Base = Base::new();
 
 static mut COMMAND: (*const u8, u32) = (null(), 0);
 static mut WB_MESSAGE: *mut Message = null_mut();
@@ -71,7 +80,12 @@ unsafe fn with_stack(me: *mut Process) -> i32 {
     }
     let upper = lower.add(size as usize);
     let mut swap = StackSwap { lower, upper, pointer: upper };
+    // A missing disk is an error for the program, not a question to the user.
+    let window = core::mem::replace(&mut (*me).window_ptr, -1isize as _);
     let code = amiga_on_stack(&mut swap, run);
+    let code = super::task::finish(code);
+    super::own::close_all();
+    (*me).window_ptr = window;
     super::console::close();
     super::clock::close();
     super::heap::free_all();
@@ -81,14 +95,11 @@ unsafe fn with_stack(me: *mut Process) -> i32 {
 
 extern "C" fn run() -> i32 {
     unsafe {
+        super::task::init();
+        super::clock::open();
         split_command_line();
         main(ARGS.argc, ARGS.argv)
     }
-}
-
-/// Ends the program from anywhere in its first task.
-pub fn exit(code: i32) -> ! {
-    unsafe { amiga_leave(code) }
 }
 
 /// Program name and arguments. Quotes and `*` work as in the shell: `"a b"`, and inside quotes
@@ -100,7 +111,7 @@ unsafe fn split_command_line() {
     let most = length / 2 + 4;
     let table = super::heap::alloc(most * 4 + 256 + length + 4, 4) as *mut *const u8;
     if table.is_null() {
-        exit(20);
+        leave(20);
     }
     let mut to = table.add(most) as *mut u8;
     let mut n = 0;

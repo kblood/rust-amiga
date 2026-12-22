@@ -1,0 +1,224 @@
+# Edits to the Rust library sources, applied to a copy by `cargo amiga`.
+# `@@ file`, then the text to find (must occur exactly once), `====`, and the replacement.
+@@ std/build.rs
+        || target_os == "vexos"
+====
+        || target_os == "vexos"
+        || target_os == "amigaos"
+@@ std/src/sys/pal/mod.rs
+    unix => {
+        mod unix;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use self::amigaos::*;
+    }
+    unix => {
+        mod unix;
+@@ std/src/sys/alloc/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        use amigaos as imp;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/fs/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        use amigaos as imp;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/stdio/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/time/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        use amigaos as imp;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/random/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::fill_bytes;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/path/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/paths/mod.rs
+    target_os = "windows" => {
+        mod windows;
+        use windows as imp;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub(crate) use amigaos::name_of;
+        use amigaos as imp;
+    }
+    target_os = "windows" => {
+        mod windows;
+        use windows as imp;
+@@ std/src/sys/io/error/mod.rs
+    target_os = "windows" => {
+        mod windows;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "windows" => {
+        mod windows;
+@@ std/src/sys/args/mod.rs
+    target_os = "uefi" => {
+        mod uefi;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "uefi" => {
+        mod uefi;
+@@ std/src/sys/env/mod.rs
+    target_os = "uefi" => {
+        mod uefi;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "uefi" => {
+        mod uefi;
+@@ std/src/sys/args/mod.rs
+    target_os = "xous",
+))]
+mod common;
+====
+    target_os = "xous",
+    target_os = "amigaos",
+))]
+mod common;
+@@ std/src/sys/env/mod.rs
+    target_os = "xous",
+))]
+mod common;
+====
+    target_os = "xous",
+    target_os = "amigaos",
+))]
+mod common;
+@@ std/src/sys/thread/mod.rs
+    target_os = "hermit" => {
+        mod hermit;
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::{DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, sleep, yield_now};
+        #[expect(dead_code)]
+        mod unsupported;
+        pub use unsupported::{current_os_id, set_name};
+    }
+    target_os = "hermit" => {
+        mod hermit;
+@@ std/src/sys/thread_local/mod.rs
+        any(target_os = "hermit", target_os = "xous") => {
+====
+        any(target_os = "hermit", target_os = "xous", target_os = "amigaos") => {
+@@ std/src/sys/thread_local/mod.rs
+        target_os = "xous" => {
+            mod racy;
+====
+        target_os = "amigaos" => {
+            mod amigaos;
+            mod racy;
+            use amigaos::{create, destroy};
+            pub(crate) use amigaos::destroy_tls;
+            pub(super) use amigaos::{Key, get, set};
+            pub(super) use racy::LazyKey;
+        }
+        target_os = "xous" => {
+            mod racy;
+@@ std/src/sys/exit.rs
+        target_os = "hermit" => unsafe { hermit_abi::exit(code) },
+====
+        target_os = "amigaos" => crate::sys::pal::rt::task::exit(code),
+        target_os = "hermit" => unsafe { hermit_abi::exit(code) },
+@@ std/src/sys/sync/mutex/mod.rs
+        target_os = "hermit",
+====
+        target_os = "hermit",
+        target_os = "amigaos",
+@@ std/src/sys/sync/condvar/mod.rs
+        target_os = "hermit",
+====
+        target_os = "hermit",
+        target_os = "amigaos",
+@@ std/src/sys/sync/rwlock/mod.rs
+        target_os = "hermit",
+====
+        target_os = "hermit",
+        target_os = "amigaos",
+@@ std/src/sys/sync/once/mod.rs
+        target_os = "hermit",
+====
+        target_os = "hermit",
+        target_os = "amigaos",
+@@ std/src/sys/sync/thread_parking/mod.rs
+        target_os = "hermit",
+====
+        target_os = "hermit",
+        target_os = "amigaos",
+@@ std/src/sys/sync/futex/mod.rs
+    target_os = "hermit" => {
+====
+    target_os = "amigaos" => {
+        mod amigaos;
+        pub use amigaos::*;
+    }
+    target_os = "hermit" => {
+@@ std/src/sys/env_consts.rs
+#[cfg(target_os = "zkvm")]
+pub mod os {
+====
+#[cfg(target_os = "amigaos")]
+pub mod os {
+    pub const FAMILY: &str = "";
+    pub const OS: &str = "amigaos";
+    pub const DLL_PREFIX: &str = "";
+    pub const DLL_SUFFIX: &str = ".library";
+    pub const DLL_EXTENSION: &str = "library";
+    pub const EXE_SUFFIX: &str = "";
+    pub const EXE_EXTENSION: &str = "";
+}
+
+#[cfg(target_os = "zkvm")]
+pub mod os {

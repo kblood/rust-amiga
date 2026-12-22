@@ -1,0 +1,12 @@
+[package]
+name = "selftest"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Compares what an Amiga computes with what the host computed"
+
+[profile.release]
+debug = false
+
+[dependencies]
+libm = "0.2"
