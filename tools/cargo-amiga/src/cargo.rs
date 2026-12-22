@@ -281,7 +281,7 @@ fn build(command: &str, mut args: Vec<String>) -> Result<i32, String> {
     let s = Setting::new()?;
     let (build, run) = (matches!(command, "build" | "b"), matches!(command, "run" | "r"));
     let json = args.iter().any(|a| a.starts_with("--message-format"));
-    let project = Project::read(&s.tools, &s.target(), &args)?;
+    let mut project = Project::read(&s.tools, &s.target(), &args)?;
     let mut machines = own.machines;
     if machines.is_empty() && !run {
         machines = project.members.iter().filter(|m| project.chosen.contains(&m.id)).flat_map(|m| strings(&m.amiga["for"])).collect();

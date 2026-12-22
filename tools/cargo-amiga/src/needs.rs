@@ -1,7 +1,7 @@
 //! What cargo knows about the project, and which of its crates cannot work on an Amiga.
 use crate::tools::Tools;
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -55,6 +55,8 @@ pub struct Project {
     /// Those `cargo build` would build with these arguments.
     pub chosen: Vec<String>,
     data: Value,
+    /// Asks cargo which crates these packages really take, see `used`.
+    tree: Command,
 }
 
 fn text(v: &Value) -> String {
@@ -85,7 +87,7 @@ impl Project {
     pub fn read(tools: &Tools, target: &Path, args: &[String]) -> Result<Project, String> {
         let (more, packages) = relevant(args);
         let mut c = Command::new(&tools.cargo);
-        c.args(["metadata", "--format-version", "1", "-Zjson-target-spec", "--filter-platform"]).arg(target).args(more);
+        c.args(["metadata", "--format-version", "1", "-Zjson-target-spec", "--filter-platform"]).arg(target).args(&more);
         c.env("RUSTC", &tools.rustc).stderr(std::process::Stdio::inherit());
         let o = c.output().map_err(|e| format!("cannot run cargo: {e}"))?;
         if !o.status.success() {
@@ -107,7 +109,12 @@ impl Project {
             })
             .collect();
         let named = |m: &&Package| packages.iter().any(|p| p.split('@').next() == Some(&m.name) || *p == m.id);
-        let chosen = if args.iter().any(|a| a == "--workspace" || a == "--all") {
+        let all = args.iter().any(|a| a == "--workspace" || a == "--all");
+        let mut tree = Command::new(&tools.cargo);
+        tree.args(["tree", "--prefix=none", "--edges=normal,no-proc-macro", "-Zjson-target-spec", "--target"]).arg(target).args(more);
+        tree.args(all.then_some("--workspace")).args(packages.iter().flat_map(|p| ["-p", p]));
+        tree.env("RUSTC", &tools.rustc);
+        let chosen = if all {
             ids
         } else if !packages.is_empty() {
             members.iter().filter(named).map(|m| m.id.clone()).collect()
@@ -116,11 +123,27 @@ impl Project {
         } else {
             list(&data["workspace_default_members"])
         };
-        Ok(Project { target_dir: text(&data["target_directory"]).into(), members, chosen, data })
+        Ok(Project { target_dir: text(&data["target_directory"]).into(), members, chosen, data, tree })
+    }
+
+    /// Name and version of each crate that gets into the program. `cargo metadata` knows them only for all packages of a
+    /// workspace together, with the features any of them switches on.
+    fn used(&mut self) -> Option<HashSet<String>> {
+        let o = self.tree.output().ok().filter(|o| o.status.success())?;
+        let name = |l: &str| l.split_once(" v").map(|(n, v)| format!("{n} {}", v.split(' ').next().unwrap_or(v)));
+        Some(String::from_utf8_lossy(&o.stdout).lines().filter_map(name).collect())
     }
 
     /// Explains which crates cannot work and who wants them.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&mut self) -> Result<(), String> {
+        if self.faults(None).is_ok() {
+            return Ok(());
+        }
+        let used = self.used();
+        self.faults(used.as_ref())
+    }
+
+    fn faults(&self, used: Option<&HashSet<String>>) -> Result<(), String> {
         let packages: HashMap<&str, &Value> =
             self.data["packages"].as_array().into_iter().flatten().map(|p| (p["id"].as_str().unwrap_or(""), p)).collect();
         let nodes: HashMap<&str, &Value> =
@@ -152,7 +175,9 @@ impl Project {
                 let normal = d["dep_kinds"].as_array().is_some_and(|k| k.iter().any(|k| k["kind"].is_null()));
                 let to = d["pkg"].as_str().unwrap_or("");
                 let is_macro = packages.get(to).is_some_and(|p| p["targets"].as_array().into_iter().flatten().any(|t| t["kind"][0] == "proc-macro"));
-                if normal && !is_macro && !from.contains_key(to) && !self.chosen.iter().any(|c| c == to) {
+                let version = |p: &&Value| format!("{} {}", p["name"].as_str().unwrap_or(""), p["version"].as_str().unwrap_or(""));
+                let used = used.is_none_or(|u| packages.get(to).map(version).is_some_and(|v| u.contains(&v)));
+                if normal && used && !is_macro && !from.contains_key(to) && !self.chosen.iter().any(|c| c == to) {
                     from.insert(to, id);
                     todo.push_back(to);
                 }
