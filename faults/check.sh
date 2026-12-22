@@ -26,4 +26,12 @@ for flag in "" -fno-caller-saves; do
     $cc -m68040 $flag -S -o gcc-saved-float.s "$here/gcc-saved-float.c"
     if grep -q 'fmove\.x %fp0,.*(%sp)' gcc-saved-float.s; then echo "gcc-saved-float $flag: WRONG"; else echo "gcc-saved-float $flag: right"; fi
 done
+# A zero put into %a1 before a product must not be there any more when %a1 is added.
+for flag in "" -mlra; do
+    $cc -m68040 $flag -ffreestanding -fwrapv -fno-strict-aliasing -fno-auto-inc-dec -fno-caller-saves -fomit-frame-pointer \
+        -S -o gcc-long-product.s "$here/gcc-long-product.c"
+    if awk '/:$|\tj/ { z = 0 } /,%a1$/ { z = 0 } /sub\.l %a1,%a1$/ { z = 1 } /mul[su]\.l/ && z { z = 2 }
+            /add\.l %a1,/ && z == 2 { bad = 1 } END { exit !bad }' gcc-long-product.s
+    then echo "gcc-long-product $flag: WRONG"; else echo "gcc-long-product $flag: right"; fi
+done
 for n in vamos-sqrt vamos-add; do $cc -m68040 -c -o $n.o "$here/$n.s"; run $n; done
