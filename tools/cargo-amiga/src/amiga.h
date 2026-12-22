@@ -20,6 +20,13 @@
 #define IR2C_CAS(T, p, o, n) __sync_val_compare_and_swap((volatile T *)(p), (o), (n))
 #endif
 
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__)
+/* GCC 15.1 sometimes loses the lower half of such a product (faults/gcc-long-product.c), but not when it is written
+   like this. The 68060 has no such instruction, and GCC calls a function there. */
+#define IR2C_UMUL32(hi, lo, a, b) __asm__("mulu.l %3,%0:%1" : "=d"(hi), "=d"(lo) : "1"(a), "dmi"(b) : "cc")
+#define IR2C_SMUL32(hi, lo, a, b) __asm__("muls.l %3,%0:%1" : "=d"(hi), "=d"(lo) : "1"(a), "dmi"(b) : "cc")
+#endif
+
 #if IR2C_PART == 0
 /* int amiga_on_stack(struct StackSwapStruct *, int (*)(void)) calls a function on another stack,
    amiga_leave(int) ends that call from anywhere. */

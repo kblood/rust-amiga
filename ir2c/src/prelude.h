@@ -37,6 +37,61 @@ INL f32 single(f32 x) { __asm__("" : "+m"(x)); return x; }
 #define single(x) (x)
 #endif
 
+/* ---- products of 64 bits ---- */
+#ifdef IR2C_UMUL32
+/* The header gives the machine's instruction, because the compiler's own use of it is not to be trusted:
+   IR2C_UMUL32(hi, lo, a, b) and IR2C_SMUL32(hi, lo, a, b). */
+INL u64 join64(u32 hi, u32 lo) {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    union { struct { u32 hi, lo; } h; u64 v; } x;
+#else
+    union { struct { u32 lo, hi; } h; u64 v; } x;
+#endif
+    x.h.hi = hi;
+    x.h.lo = lo;
+    return x.v;
+}
+INL u64 umul32(u32 a, u32 b) {
+    if (__builtin_constant_p(a) && __builtin_constant_p(b)) return (u64)a * b;
+    u32 hi, lo;
+    IR2C_UMUL32(hi, lo, a, b);
+    return join64(hi, lo);
+}
+INL u64 smul32(u32 a, u32 b) {
+    if (__builtin_constant_p(a) && __builtin_constant_p(b)) return (u64)((i64)(i32)a * (i32)b);
+    u32 hi, lo;
+    IR2C_SMUL32(hi, lo, a, b);
+    return join64(hi, lo);
+}
+INL u64 mul64(u64 a, u64 b) {
+    return umul32((u32)a, (u32)b) + ((u64)((u32)(a >> 32) * (u32)b + (u32)a * (u32)(b >> 32)) << 32);
+}
+INL u1 umulo32(u32 a, u32 b, u32 *r) { u64 x = umul32(a, b); *r = (u32)x; return x >> 32 != 0; }
+INL u1 smulo32(u32 a, u32 b, u32 *r) { u64 x = smul32(a, b); *r = (u32)x; return (i64)x != (i32)x; }
+INL u1 umulo64(u64 a, u64 b, u64 *r) {
+    u32 ah = (u32)(a >> 32), bh = (u32)(b >> 32);
+    u64 mid = umul32(ah, (u32)b) + umul32((u32)a, bh), lo = umul32((u32)a, (u32)b);
+    *r = lo + (mid << 32);
+    return (ah && bh) || mid >> 32 || *r < lo;
+}
+INL u1 smulo64(u64 a, u64 b, u64 *r) {
+    u1 na = a >> 63, nb = b >> 63, o = umulo64(na ? -a : a, nb ? -b : b, r);
+    if (na != nb) {
+        o |= *r > 1ULL << 63;
+        *r = -*r;
+    } else o |= *r >> 63;
+    return o;
+}
+#else
+#define umul32(a, b) ((u64)(u32)(a) * (u32)(b))
+#define smul32(a, b) ((u64)((i64)(i32)(a) * (i32)(b)))
+#define mul64(a, b) ((u64)(a) * (u64)(b))
+#define umulo32(a, b, r) __builtin_mul_overflow((u32)(a), (u32)(b), (u32 *)(r))
+#define smulo32(a, b, r) __builtin_mul_overflow((i32)(a), (i32)(b), (i32 *)(r))
+#define umulo64(a, b, r) __builtin_mul_overflow((u64)(a), (u64)(b), (u64 *)(r))
+#define smulo64(a, b, r) __builtin_mul_overflow((i64)(a), (i64)(b), (i64 *)(r))
+#endif
+
 /* ---- 128-bit integers, which GCC lacks on 32-bit machines ---- */
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 typedef struct { u64 hi, lo; } u128;
@@ -65,14 +120,14 @@ INL u128 ashr128(u128 a, u128 s) {
     return n ? mk128((u64)((i64)a.hi >> n), a.lo >> n | a.hi << (64 - n)) : a;
 }
 INL u128 mul64x64(u64 a, u64 b) {
-    u64 al = (u32)a, ah = a >> 32, bl = (u32)b, bh = b >> 32;
-    u64 ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    u32 al = (u32)a, ah = (u32)(a >> 32), bl = (u32)b, bh = (u32)(b >> 32);
+    u64 ll = umul32(al, bl), lh = umul32(al, bh), hl = umul32(ah, bl), hh = umul32(ah, bh);
     u64 mid = (ll >> 32) + (u32)lh + (u32)hl;
     return mk128(hh + (lh >> 32) + (hl >> 32) + (mid >> 32), mid << 32 | (u32)ll);
 }
 INL u128 mul128(u128 a, u128 b) {
     u128 r = mul64x64(a.lo, b.lo);
-    r.hi += a.hi * b.lo + a.lo * b.hi;
+    r.hi += mul64(a.hi, b.lo) + mul64(a.lo, b.hi);
     return r;
 }
 INL u1 umulo128(u128 a, u128 b, u128 *r) {

@@ -536,10 +536,36 @@ fn int_lit(v: u128, n: u32) -> String {
     }
 }
 
+/// Whether the 64-bit result of this is known to fit in a u32 and in an i32.
+fn fits_32(op: &Op) -> (bool, bool) {
+    match op {
+        Op::Cast(CastOp::ZExt, Ty::Int(n), _, Ty::Int(64)) => (*n <= 32, *n < 32),
+        Op::Cast(CastOp::SExt, Ty::Int(n), _, Ty::Int(64)) => (false, *n <= 32),
+        Op::Bin(BinOp::LShr, Ty::Int(64), _, Val::Const(Const::Int(n))) => (*n >= 32, *n > 32),
+        Op::Bin(BinOp::AShr, Ty::Int(64), _, Val::Const(Const::Int(n))) => (false, *n >= 32),
+        Op::Bin(BinOp::And, Ty::Int(64), _, m @ Val::Const(_)) => {
+            let (u, i) = const_fits_32(m);
+            (u, u && i)
+        }
+        _ => (false, false),
+    }
+}
+fn const_fits_32(v: &Val) -> (bool, bool) {
+    match v {
+        Val::Const(Const::Int(n)) => {
+            let n = *n as u64 as i64;
+            (u32::try_from(n).is_ok(), i32::try_from(n).is_ok())
+        }
+        _ => (false, false),
+    }
+}
+
 struct Func<'a, 'm> {
     cx: &'a mut Cx<'m>,
     f: &'a Function,
     types: Vec<Option<Ty>>,
+    /// Of 64-bit values: whether they are known to fit in a u32 and in an i32.
+    fits: Vec<(bool, bool)>,
     out: String,
     decls: String,
     /// phi nodes per label: (result, type, [(value, from)])
@@ -550,14 +576,18 @@ struct Func<'a, 'm> {
 impl<'a, 'm> Func<'a, 'm> {
     fn new(cx: &'a mut Cx<'m>, f: &'a Function) -> Self {
         let mut phis: HashMap<u32, Vec<_>> = HashMap::new();
+        let mut fits = vec![(false, false); f.locals as usize];
         for b in &f.blocks {
             for i in &b.insts {
+                if let Some(r) = i.res {
+                    fits[r as usize] = fits_32(&i.op);
+                }
                 if let (Op::Phi(t, v), Some(r)) = (&i.op, i.res) {
                     phis.entry(b.label).or_default().push((r, t.clone(), v.clone()));
                 }
             }
         }
-        Func { cx, f, types: vec![None; f.locals as usize], out: String::new(), decls: String::new(), phis, tmp: 0 }
+        Func { cx, f, types: vec![None; f.locals as usize], fits, out: String::new(), decls: String::new(), phis, tmp: 0 }
     }
 
     fn run(mut self) -> Res<String> {
@@ -706,6 +736,7 @@ impl<'a, 'm> Func<'a, 'm> {
         Ok(match o {
             BinOp::Add => Self::cut(&format!("{ua} + {ub}"), n),
             BinOp::Sub => Self::cut(&format!("{ua} - {ub}"), n),
+            BinOp::Mul if k == 64 => Self::cut(&format!("mul64({a}, {b})"), n),
             BinOp::Mul => Self::cut(&format!("{ua} * {ub}"), n),
             BinOp::Shl => Self::cut(&format!("{ua} << (u32){b}"), n),
             BinOp::LShr => format!("{ua} >> (u32){b}"),
@@ -1027,8 +1058,17 @@ impl<'a, 'm> Func<'a, 'm> {
                 }
             }
             Op::Bin(o, t, a, b) => {
+                let fit = |v: &Val| match v {
+                    Val::Local(n) => self.fits[*n as usize],
+                    v => const_fits_32(v),
+                };
+                let ((ua, ia), (ub, ib)) = (fit(a), fit(b));
                 let (a, b) = (self.v(a, t)?, self.v(b, t)?);
-                let e = self.bin(*o, t, &a, &b)?;
+                let e = match (o, t) {
+                    (BinOp::Mul, Ty::Int(64)) if ua && ub => format!("umul32((u32){a}, (u32){b})"),
+                    (BinOp::Mul, Ty::Int(64)) if ia && ib => format!("smul32((u32){a}, (u32){b})"),
+                    _ => self.bin(*o, t, &a, &b)?,
+                };
                 self.set(r, t, &e);
             }
             Op::FNeg(t, a) => {
@@ -1599,6 +1639,8 @@ impl<'a, 'm> Func<'a, 'm> {
                             _ => format!("(({0}.hi ^ {1}.hi) & ({0}.hi ^ v{r}.f0.hi)) >> 63", a[0], a[1]),
                         };
                         self.line(&format!("v{r}.f0 = {e}; v{r}.f1 = {ov};"));
+                    } else if o == "mul" && (n == 32 || n == 64) {
+                        self.line(&format!("v{r}.f1 = {sg}mulo{n}({}, {}, &v{r}.f0);", a[0], a[1]));
                     } else if std {
                         let k = if sg == "s" { "i" } else { "u" };
                         self.line(&format!(
@@ -1612,14 +1654,14 @@ impl<'a, 'm> Func<'a, 'm> {
                         } else {
                             (format!("(i64){}", a[0]), format!("(i64){}", a[1]))
                         };
-                        let op = match bop {
-                            BinOp::Add => '+',
-                            BinOp::Sub => '-',
-                            _ => '*',
+                        let x = match bop {
+                            BinOp::Add => format!("{x} + {y}"),
+                            BinOp::Sub => format!("{x} - {y}"),
+                            _ => format!("(i64)smul32((u32)({x}), (u32)({y}))"),
                         };
                         let cut = Self::cut("(u32)x", n);
                         let back = if sg == "s" { Self::sx(&format!("v{r}.f0"), n) } else { format!("v{r}.f0") };
-                        self.line(&format!("{{ i64 x = {x} {op} {y}; v{r}.f0 = {cut}; v{r}.f1 = x != (i64){back}; }}"));
+                        self.line(&format!("{{ i64 x = {x}; v{r}.f0 = {cut}; v{r}.f1 = x != (i64){back}; }}"));
                     } else {
                         return Err(format!("{name} is not supported"));
                     }
@@ -1819,5 +1861,29 @@ fn path(e: &mut String, t: &Ty, i: u32) -> Res<Ty> {
             Ok((**el).clone())
         }
         _ => Err("index into a value that has no parts".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn products_of_64_bits() {
+        let of = |body: &str| {
+            let ir = format!("target datalayout = \"E-p:32:16\"\ndefine i64 @f(i32 %0, i32 %1, i64 %2) {{\n{body}  ret i64 %9\n}}\n");
+            let c = crate::translate(&ir, &crate::Options::default()).unwrap();
+            c.lines().find_map(|l| l.trim().strip_prefix("v9 = ").map(String::from)).unwrap_or(c)
+        };
+        let two = |a: &str, b: &str| of(&format!("  %4 = {a}\n  %5 = {b}\n  %9 = mul i64 %4, %5\n"));
+        let (s, z) = ("sext i32 %0 to i64", "zext i32 %1 to i64");
+        assert!(two(s, "sext i32 %1 to i64").contains("smul32((u32)v4, (u32)v5)"));
+        assert!(two("zext i32 %0 to i64", z).contains("umul32((u32)v4, (u32)v5)"));
+        // -1 * 4294967295 fits neither way.
+        assert!(two(s, z).contains("mul64(v4, v5)"));
+        assert!(two(s, "zext i16 7 to i64").contains("smul32("));
+        assert!(two(s, "lshr i64 %2, 33").contains("smul32(") && two(z, "lshr i64 %2, 32").contains("umul32("));
+        assert!(two(z, "lshr i64 %2, 31").contains("mul64("));
+        assert!(two(z, "and i64 %2, 4294967295").contains("umul32(") && two(s, "and i64 %2, 4294967295").contains("mul64("));
+        assert!(of("  %4 = sext i32 %0 to i64\n  %9 = mul i64 %4, -5\n").contains("smul32("));
+        assert!(of("  %9 = mul i64 %2, 4294967295\n").contains("mul64("));
     }
 }
