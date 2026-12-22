@@ -1,0 +1,8 @@
+[package]
+name = "ir2c"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Translates LLVM IR text, as rustc emits it, to C for GCC. Knows nothing about any one target system."
+
+[dependencies]

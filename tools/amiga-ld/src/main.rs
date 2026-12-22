@@ -1,0 +1,270 @@
+//! The linker rustc calls for the `m68k-amigaos` target.
+//!
+//! rustc hands over LLVM bitcode (the target sets `obj-is-bitcode`), so LLVM's faulty m68k code
+//! generator never runs. The steps here: join the bitcode, optimise it (both with LLVM's tools
+//! from the `llvm-tools` component), translate it to C (`ir2c`), compile that with an m68k GCC,
+//! and link the result to a hunk file.
+mod ar;
+mod elf;
+mod link;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+const ENTRY: &str = "amiga_start";
+
+/// Functions GCC or ir2c may call although the bitcode does not mention them. Those the program
+/// does not need are removed again at the end.
+const LIBCALLS: &str = "memcpy,memmove,memset,memcmp,bcmp,strlen,\
+__muldi3,__divdi3,__udivdi3,__moddi3,__umoddi3,__ashldi3,__ashrdi3,__lshrdi3,__cmpdi2,__ucmpdi2,__negdi2,\
+__clzsi2,__clzdi2,__ctzsi2,__ctzdi2,__ffsdi2,__ffssi2,__popcountsi2,__popcountdi2,__bswapsi2,__bswapdi2,\
+__mulvsi3,__mulvdi3,__addvdi3,__subvdi3,__mulodi4,__mulosi4,\
+__fixsfdi,__fixdfdi,__fixunssfdi,__fixunsdfdi,__fixunssfsi,__fixunsdfsi,__floatdisf,__floatdidf,__floatundisf,__floatundidf,\
+__udivti3,__divti3,__umodti3,__modti3,__fixsfti,__fixdfti,__fixunssfti,__fixunsdfti,\
+__floattisf,__floattidf,__floatuntisf,__floatuntidf,\
+floor,floorf,ceil,ceilf,trunc,truncf,rint,rintf,round,roundf,roundeven,roundevenf,fma,fmaf,fmod,fmodf,sqrt,sqrtf,\
+sin,sinf,cos,cosf,tan,tanf,asin,asinf,acos,acosf,atan,atanf,atan2,atan2f,sinh,sinhf,cosh,coshf,tanh,tanhf,\
+exp,expf,exp2,exp2f,log,logf,log2,log2f,log10,log10f,pow,powf,cbrt,cbrtf,hypot,hypotf,expm1,expm1f,log1p,log1pf";
+
+struct Args {
+    inputs: Vec<PathBuf>,
+    out: PathBuf,
+    entry: String,
+    cpu: String,
+    opt: String,
+    gcc_opt: String,
+    gcc_flags: Vec<String>,
+    keep: Vec<String>,
+    no_cas: bool,
+    symbols: bool,
+    save: bool,
+    verbose: bool,
+}
+
+const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give options with -C link-arg=...
+  --cpu=68020|68030|68040|68060   processor (default 68040); an FPU is always assumed
+  --opt=O0..O3|Os|Oz              LLVM's optimisation (default O3)
+  --gcc-opt=-O2                   GCC's optimisation
+  --gcc-flag=FLAG                 any other flag for GCC
+  --atomics=cas|forbid            how 32-bit atomics are done (default cas)
+  --keep=SYMBOL                   keep a function that only assembly refers to
+  --symbols                       write symbols into the executable
+  --save-temps                    keep the files in between, next to the output
+  --verbose
+Environment: AMIGA_GCC = the m68k ELF GCC to use; AMIGA_LLVM_BIN = folder with opt and llvm-link.";
+
+fn parse(argv: Vec<String>) -> Result<Args, String> {
+    let mut a = Args {
+        inputs: vec![],
+        out: "a.out".into(),
+        entry: ENTRY.into(),
+        cpu: "68040".into(),
+        opt: "O3".into(),
+        gcc_opt: "-O2".into(),
+        gcc_flags: vec![],
+        keep: vec![],
+        no_cas: false,
+        symbols: false,
+        save: false,
+        verbose: false,
+    };
+    let mut it = argv.into_iter();
+    while let Some(x) = it.next() {
+        if let Some(file) = x.strip_prefix('@') {
+            // One argument per line, with backslash escapes, as rustc writes it.
+            let t = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let args = t.lines().map(|l| l.trim_matches('"').replace("\\\\", "\\").replace("\\ ", " ")).collect();
+            let b = parse(args)?;
+            a.inputs.extend(b.inputs);
+            if b.out != Path::new("a.out") {
+                a.out = b.out;
+            }
+            continue;
+        }
+        let (k, v) = x.split_once('=').map_or((x.as_str(), ""), |(k, v)| (k, v));
+        match k {
+            "-o" => a.out = it.next().ok_or("-o needs a file")?.into(),
+            "-e" | "--entry" => a.entry = if v.is_empty() { it.next().ok_or("-e needs a name")? } else { v.into() },
+            "--cpu" => {
+                if !["68020", "68030", "68040", "68060"].contains(&v) {
+                    return Err(format!("unknown processor {v}"));
+                }
+                a.cpu = v.into()
+            }
+            "--opt" => a.opt = v.into(),
+            "--gcc-opt" => a.gcc_opt = v.into(),
+            "--gcc-flag" => a.gcc_flags.push(x["--gcc-flag=".len()..].into()),
+            "--keep" => a.keep.push(v.into()),
+            "--atomics" => a.no_cas = v == "forbid",
+            "--symbols" => a.symbols = true,
+            "--save-temps" => a.save = true,
+            "--verbose" => a.verbose = true,
+            "--help" => return Err(HELP.into()),
+            "-L" | "-l" | "-z" | "-m" | "-T" | "-rpath" => {
+                it.next();
+            }
+            _ if x.starts_with('-') => {} // the rest of what rustc passes to GNU ld has no meaning here
+            _ => a.inputs.push(x.into()),
+        }
+    }
+    Ok(a)
+}
+
+fn run(c: &mut Command, verbose: bool) -> Result<(), String> {
+    if verbose {
+        eprintln!("amiga-ld: {c:?}");
+    }
+    let name = c.get_program().to_string_lossy().into_owned();
+    let o = c.output().map_err(|e| format!("cannot run {name}: {e}"))?;
+    let err = String::from_utf8_lossy(&o.stderr);
+    if !o.status.success() {
+        return Err(format!("{name} failed ({}):\n{err}", o.status));
+    }
+    if verbose && !err.trim().is_empty() {
+        eprintln!("{err}");
+    }
+    Ok(())
+}
+
+fn llvm_bin() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("AMIGA_LLVM_BIN") {
+        return Ok(p.into());
+    }
+    let rustc = std::env::var_os("RUSTC").unwrap_or("rustc".into());
+    let ask = |args: &[&str]| -> Result<String, String> {
+        let o = Command::new(&rustc).args(args).output().map_err(|e| format!("cannot run rustc: {e}"))?;
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let sysroot = ask(&["--print", "sysroot"])?;
+    let version = ask(&["-vV"])?;
+    let host = version.lines().find_map(|l| l.strip_prefix("host: ")).ok_or("rustc does not tell its host")?;
+    let p = Path::new(sysroot.trim()).join("lib/rustlib").join(host).join("bin");
+    if !p.join(format!("opt{}", std::env::consts::EXE_SUFFIX)).exists() {
+        return Err("LLVM's tools are missing: rustup component add llvm-tools".into());
+    }
+    Ok(p)
+}
+
+fn gcc() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("AMIGA_GCC") {
+        return Ok(p.into());
+    }
+    for n in ["m68k-amiga-elf-gcc", "m68k-elf-gcc", "m68k-linux-gnu-gcc", "m68k-unknown-elf-gcc"] {
+        if Command::new(n).arg("--version").output().is_ok() {
+            return Ok(n.into());
+        }
+    }
+    Err("no m68k GCC found: put m68k-amiga-elf-gcc on the PATH or set AMIGA_GCC".into())
+}
+
+fn is_bitcode(d: &[u8]) -> bool {
+    d.starts_with(b"BC\xc0\xde") || d.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+}
+
+fn real_main() -> Result<(), String> {
+    let a = parse(std::env::args().skip(1).collect())?;
+    let tmp = PathBuf::from(format!("{}.link", a.out.display()));
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let file = |n: &str| tmp.join(n);
+    let write = |p: &Path, d: &[u8]| std::fs::write(p, d).map_err(|e| format!("{}: {e}", p.display()));
+
+    // Sort the inputs: bitcode to translate, ELF objects to link, ELF archive members on demand.
+    let (mut bitcode, mut objects, mut spare) = (vec![], vec![], vec![]);
+    for i in &a.inputs {
+        let d = std::fs::read(i).map_err(|e| format!("{}: {e}", i.display()))?;
+        let name = i.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if d.starts_with(b"!<arch>") {
+            for (m, d) in ar::members(&d).map_err(|e| format!("{name}: {e}"))? {
+                if is_bitcode(d) {
+                    let p = file(&format!("{:04}.bc", bitcode.len()));
+                    write(&p, d)?;
+                    bitcode.push(p);
+                } else if elf::is_elf(d) {
+                    spare.push(elf::read(&format!("{name}({m})"), d)?);
+                }
+            }
+        } else if is_bitcode(&d) {
+            bitcode.push(i.clone());
+        } else if elf::is_elf(&d) {
+            objects.push(elf::read(&name, &d)?);
+        } else {
+            return Err(format!("{}: neither bitcode, ELF object nor archive", i.display()));
+        }
+    }
+
+    if !bitcode.is_empty() {
+        let bin = llvm_bin()?;
+        let list: String = bitcode.iter().map(|p| format!("\"{}\"\n", p.display().to_string().replace('\\', "/"))).collect();
+        write(&file("inputs.txt"), list.as_bytes())?;
+        run(
+            Command::new(bin.join("llvm-link")).arg(format!("@{}", file("inputs.txt").display())).arg("-o").arg(file("all.bc")),
+            a.verbose,
+        )?;
+        let mut keep = format!("{},{LIBCALLS}", a.entry);
+        for k in &a.keep {
+            keep = format!("{keep},{k}");
+        }
+        run(
+            Command::new(bin.join("opt"))
+                .arg(format!("-passes=internalize,globaldce,lto<{}>,function(scalarizer<load-store>),globaldce", a.opt))
+                .arg(format!("-internalize-public-api-list={keep}"))
+                .args(["-vectorize-loops=false", "-vectorize-slp=false", "-strip-debug", "-S"])
+                .arg(file("all.bc"))
+                .arg("-o")
+                .arg(file("all.ll")),
+            a.verbose,
+        )?;
+        let ir = std::fs::read_to_string(file("all.ll")).map_err(|e| e.to_string())?;
+        let mut header = String::from(if a.no_cas { "#define AMIGA_NO_CAS\n" } else { "" });
+        header.push_str(include_str!("amiga.h"));
+        let c = ir2c::translate(&ir, &ir2c::Options { header, max_stack_align: 0 })?;
+        write(&file("all.c"), c.as_bytes())?;
+        run(
+            Command::new(gcc()?)
+                .arg(format!("-m{}", a.cpu))
+                .args(["-mhard-float", &a.gcc_opt])
+                // The meaning of the IR, not of C: signed overflow wraps, any pointer may be null
+                // or point to any type, loops may run for ever.
+                .args(["-ffreestanding", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"])
+                .args(["-fno-math-errno", "-ffp-contract=off", "-fno-finite-loops", "-fno-stack-protector"])
+                .args(["-fomit-frame-pointer", "-ffunction-sections", "-fdata-sections", "-fno-common", "-w"])
+                .args(&a.gcc_flags)
+                .arg("-c")
+                .arg(file("all.c"))
+                .arg("-o")
+                .arg(file("all.o")),
+            a.verbose,
+        )?;
+        let d = std::fs::read(file("all.o")).map_err(|e| e.to_string())?;
+        objects.push(elf::read("the program", &d)?);
+    }
+
+    let out = link::link(objects, spare, &a.entry, a.symbols)?;
+    write(&a.out, &out.file)?;
+    if a.verbose {
+        eprintln!("amiga-ld: code {}, data {}, bss {}, chip data {}, chip bss {}", out.sizes[0], out.sizes[1], out.sizes[2], out.sizes[3], out.sizes[4]);
+    }
+    if a.save {
+        write(&file("map.txt"), out.map.as_bytes())?;
+    } else {
+        // Only files this run has made.
+        for p in bitcode.iter().filter(|p| p.starts_with(&tmp)) {
+            let _ = std::fs::remove_file(p);
+        }
+        for n in ["inputs.txt", "all.bc", "all.ll", "all.c", "all.o"] {
+            let _ = std::fs::remove_file(file(n));
+        }
+        let _ = std::fs::remove_dir(&tmp);
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match real_main() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("amiga-ld: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

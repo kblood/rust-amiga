@@ -1,0 +1,21 @@
+{
+  "arch": "m68k",
+  "cpu": "M68040",
+  "features": "+isa-68881",
+  "crt-objects-fallback": "false",
+  "data-layout": "E-m:e-p:32:16:32-i8:8:8-i16:16:16-i32:16:32-n8:16:32-a:0:16-S16",
+  "eh-frame-header": false,
+  "exe-suffix": ".exe",
+  "linker": "amiga-ld",
+  "linker-flavor": "gnu",
+  "llvm-target": "m68k-unknown-none",
+  "max-atomic-width": 64,
+  "obj-is-bitcode": true,
+  "os": "amigaos",
+  "panic-strategy": "abort",
+  "relocation-model": "static",
+  "requires-lto": false,
+  "target-endian": "big",
+  "target-pointer-width": 32,
+  "vendor": "commodore"
+}

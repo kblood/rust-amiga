@@ -1,0 +1,9 @@
+[package]
+name = "amiga-ld"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Linker for Rust programs on classic AmigaOS: takes rustc's bitcode and ELF objects, writes a hunk executable."
+
+[dependencies]
+ir2c = { path = "../../ir2c" }
