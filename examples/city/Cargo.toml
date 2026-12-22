@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[lib]
+name = "city_flight"
+
 [dependencies]
 # The city renderer of OpenCityBevy, unchanged, from a fixed commit (MIT OR Apache-2.0). Its file `city.oca` lies
 # in the same commit, in amiga/data.

@@ -1,0 +1,19 @@
+[package]
+name = "town"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
+glam = "0.33"
+# The game OpenCityBevy's traffic rules and, through `city`, its renderer, both unchanged (MIT OR Apache-2.0).
+oc-traffic = { git = "https://github.com/kblood/OpenCityBevy", rev = "6926f61b" }
+city = { path = "../city" }
+
+[target.'cfg(not(target_os = "amigaos"))'.dependencies]
+# For checksums equal to the Amiga's.
+same-maths = { path = "../../crates/same-maths" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("amigaos"))'] }

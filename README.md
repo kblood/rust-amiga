@@ -15,7 +15,8 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 - `amiga::display`: a picture in a window or on an own screen (256 colours or a graphics card), keyboard, mouse, joypad.
 - Processors with and without FPU.
 - Bevy 0.20 without its renderer, window and sound: see `examples/bevy-ecs` and `examples/bevy-balls`.
-- Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`.
+- Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`; both with Bevy's
+  entities in one program, cars driving through the drawn city: `examples/town`.
 
 `selftest` compares 21 groups of results with those a PC computed and tests the system functions.
 
