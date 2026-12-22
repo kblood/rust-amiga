@@ -36,6 +36,7 @@ struct Args {
     gcc_flags: Vec<String>,
     keep: Vec<String>,
     no_cas: bool,
+    stack: u32,
     symbols: bool,
     save: bool,
     verbose: bool,
@@ -47,6 +48,7 @@ const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give 
   --gcc-opt=-O2                   GCC's optimisation
   --gcc-flag=FLAG                 any other flag for GCC
   --atomics=cas|forbid            how 32-bit atomics are done (default cas)
+  --stack=BYTES                   stack the program gives itself (default 1048576)
   --keep=SYMBOL                   keep a function that only assembly refers to
   --symbols                       write symbols into the executable
   --save-temps                    keep the files in between, next to the output
@@ -64,6 +66,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         gcc_flags: vec![],
         keep: vec![],
         no_cas: false,
+        stack: 1 << 20,
         symbols: false,
         save: false,
         verbose: false,
@@ -96,6 +99,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--gcc-flag" => a.gcc_flags.push(x["--gcc-flag=".len()..].into()),
             "--keep" => a.keep.push(v.into()),
             "--atomics" => a.no_cas = v == "forbid",
+            "--stack" => a.stack = v.parse().map_err(|_| "--stack needs a number of bytes")?,
             "--symbols" => a.symbols = true,
             "--save-temps" => a.save = true,
             "--verbose" => a.verbose = true,
@@ -217,6 +221,10 @@ fn real_main() -> Result<(), String> {
         let ir = std::fs::read_to_string(file("all.ll")).map_err(|e| e.to_string())?;
         let mut header = String::from(if a.no_cas { "#define AMIGA_NO_CAS\n" } else { "" });
         header.push_str(include_str!("amiga.h"));
+        header.push_str(&format!(
+            "__asm__(\".section .rodata.amiga_stack_size,\\\"a\\\"; .balign 4; .globl amiga_stack_size; amiga_stack_size: .long {}; .text\");\n",
+            a.stack
+        ));
         let c = ir2c::translate(&ir, &ir2c::Options { header, max_stack_align: 0 })?;
         write(&file("all.c"), c.as_bytes())?;
         run(

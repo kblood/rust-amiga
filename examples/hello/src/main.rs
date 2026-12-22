@@ -1,11 +1,19 @@
+//! The smallest program, without `std`.
 #![no_std]
 #![no_main]
 extern crate alloc;
-use core::fmt::Write;
-struct W;
-unsafe extern "C" { fn put(p:*const u8,n:usize); }
-impl Write for W { fn write_str(&mut self,s:&str)->core::fmt::Result{ unsafe{put(s.as_ptr(),s.len())}; Ok(()) } }
-#[panic_handler] fn p(_:&core::panic::PanicInfo)->!{loop{}}
-#[unsafe(no_mangle)] pub extern "C" fn _start(x:f64)->i32{ let _=write!(W,"hi {} {:?}",x,core::hint::black_box([1u64,2,3])); 0}
-struct A; unsafe impl core::alloc::GlobalAlloc for A{unsafe fn alloc(&self,_:core::alloc::Layout)->*mut u8{core::ptr::null_mut()} unsafe fn dealloc(&self,_:*mut u8,_:core::alloc::Layout){}}
-#[global_allocator] static G:A=A;
+use alloc::{vec, vec::Vec};
+use amiga::println;
+
+amiga::main!(main);
+
+fn main() {
+    println!("Hello from Rust on AmigaOS!");
+    for (i, a) in amiga::args().enumerate() {
+        println!("argument {i}: {a:?}");
+    }
+    let mut v: Vec<u32> = vec![5, 3, 9, 1];
+    v.push(7);
+    v.sort();
+    println!("sorted {v:?}, half of the sum is {:.2}", v.iter().sum::<u32>() as f64 / 2.0);
+}

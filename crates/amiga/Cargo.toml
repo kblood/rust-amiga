@@ -1,0 +1,15 @@
+[package]
+name = "amiga"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Start-up, memory, console, files, time, windows and screens for Rust programs on AmigaOS (68k)"
+
+[features]
+default = ["rt"]
+# Start-up code, allocator and panic handler for `no_std` programs. Programs that use `std` have
+# them from there and switch this off.
+rt = []
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "allow"
