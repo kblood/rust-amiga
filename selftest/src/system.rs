@@ -205,6 +205,8 @@ fn threads() -> Result<(), String> {
     let squares: Vec<u32> = all.into_iter().map(|t| t.join().unwrap()).collect();
     same("results", squares, vec![0, 1, 4, 9, 16])?;
     same("sum", n.load(Ordering::Relaxed), 2000)?;
+    let id = std::process::id();
+    same("process number", id != 0 && thread::spawn(std::process::id).join().unwrap() == id, true)?;
     let mut data = [1u64, 2, 3, 4];
     thread::scope(|s| {
         for x in &mut data {

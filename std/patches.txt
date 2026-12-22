@@ -222,3 +222,7 @@ pub mod os {
 
 #[cfg(target_os = "zkvm")]
 pub mod os {
+@@ std/src/sys/process/unsupported.rs
+    panic!("no pids on this platform")
+====
+    crate::sys::pal::rt::task::program_id()

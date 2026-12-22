@@ -44,6 +44,8 @@ bevy-ecs   The entity system of the game engine Bevy, no window. Checksum f51cdf
 bevy-balls Balls that bounce, made with Bevy (app, time, states, events, transforms), in a window.
            bevy-balls frames=50 shows nothing and ends with
            "18 bounces, checksum fa6cc041".
+speed      How fast the machine clears, copies and divides, each done in several ways; one line for each.
+           speed check: does every way once and ends with "all right" (0), or 10 if one is wrong.
 events     Prints what comes from keyboard and mouse until its window is closed.
 
   screen   opens a screen of its own: true colour on a graphics card, else 256 colours

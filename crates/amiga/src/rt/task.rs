@@ -17,6 +17,11 @@ pub fn this() -> *mut Process {
     unsafe { *(exec().byte_add(276) as *const *mut Process) }
 }
 
+/// A number for the program, the same in all its tasks: the address of its process.
+pub fn program_id() -> u32 {
+    MAIN.load(Relaxed) as u32
+}
+
 static mut OLD_USER_DATA: *mut c_void = null_mut();
 
 pub(super) unsafe fn init() {
