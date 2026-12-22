@@ -1,7 +1,7 @@
 Rust programs for classic AmigaOS (3.1 or later; the demos need 3.1)
 
 Copy a program to the Amiga, open a Shell, type its name. Each ends by itself or with Ctrl-C and
-gives itself 1 MB of stack. selftest needs about 12 MB of free memory, the others 3 MB.
+gives itself 1 MB of stack. selftest needs 6 MB of free memory, the others 2 to 3 MB.
 
 Name ending in  runs on
   -020          68020 or better, needs no FPU (Minimig core, A1200). Holds no FPU instruction.
@@ -9,8 +9,8 @@ Name ending in  runs on
 
 selftest   Compares 21 groups of results (numbers, text, sorting, hash maps, atomics ...) with those
            a PC computed, and tests files, folders, time, threads and locks. Prints one line for each
-           test; returns 0 only if all 33 are right, else 10. Silent, no window. Writes only to T:
-           or the current folder and removes what it wrote. Allow 180 s on a 2.6 MIPS machine.
+           test; returns 0 only if all 33 are right, else 10. Silent, no window. Writes only to
+           the current folder and removes what it wrote. Allow 180 s on a 2.6 MIPS machine.
 hello      Smallest program (no std): prints its arguments and a sorted list.
 hello-std  An ordinary Rust program: arguments, current folder, a hash map.
 bounce     A ball in a window. Options: screen, 640x480 (a size), frames=100, blind, direct.
