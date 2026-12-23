@@ -16,6 +16,9 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 - `amiga::sound`: four tones at a time.
 - Processors with and without FPU.
 - Bevy 0.20 without its renderer, window and sound: see `examples/bevy-ecs` and `examples/bevy-balls`.
+- Whole Bevy games with 3D pictures, through the repository `bevy-retro` ([below](#a-bevy-game)). Its example Skiff runs
+  at 19.5 to 19.7 pictures a second on BigMig at 800 MHz (320x200, 256 colours, graphics card), and its pictures have
+  the same checksums as the PC's.
 - Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`; both with Bevy's
   entities in one program, cars driving through the drawn city: `examples/town`.
 
@@ -121,7 +124,8 @@ the usual notice for Rust's libraries (MIT or Apache-2.0) and for the crates it 
   for it write and read back every `f32` result (`--f32=stored`). Without that they do not only differ in the last digit:
   GCC compares a number with its rounded copy to see whether it is NaN, and the two are not equal, so ordinary numbers
   are taken for NaN (`traffic` then places no car at all).
-- vamos has a wrong square root; programs for it calculate it themselves.
+- vamos has a wrong square root; programs for it calculate it themselves. One built for a real machine can show a wrong
+  picture there and still be right on the Amiga: Skiff for BigMig does.
 - To compare results with a PC's, the PC program needs the same sines and logarithms: `crates/same-maths` puts Rust's own
   in the place of the PC's C library.
 - A crate that uses `amiga` together with `std` takes it with `default-features = false`.
