@@ -2,7 +2,7 @@
 //!
 //! Every IR value becomes one C variable; GCC sorts out the rest. An integer of N bits lives in the
 //! next larger C type with its upper bits always zero, so only results that may overflow N bits
-//! are masked.
+//! are masked. That holds for undefined values too: they may be any number, but one of N bits.
 use crate::Options;
 use crate::ir::*;
 use crate::parse::{mask, step};
@@ -225,6 +225,18 @@ fn cstr(b: &[u8]) -> String {
     s
 }
 
+/// Whether the C type has room for values that the type itself does not have. The variable of an `undef` must then be set all
+/// the same: an `i24` lives in 32 bits, and what is made of it (`zext`, then `or` with a byte above it) counts on the upper
+/// eight being 0.
+fn roomy(t: &Ty) -> bool {
+    match t {
+        Ty::Int(n) => *n == 1 || cbits(*n) != *n,
+        Ty::Struct(f, _) => f.iter().any(roomy),
+        Ty::Array(_, e) => roomy(e),
+        _ => false,
+    }
+}
+
 /// Bits of the C type that holds an integer of `n` bits.
 fn cbits(n: u32) -> u32 {
     match n {
@@ -372,12 +384,16 @@ impl Cx<'_> {
                     return Err("unsupported constant difference".into());
                 };
                 let (a, b) = (self.addr(a)?, self.addr(b)?);
-                match cbits(*n) {
-                    n @ ..=32 => format!("((u{n})((UP){a} - (UP){b}))"),
-                    n => format!("((u{n})(UP){a} - (u{n})(UP){b})"),
-                }
+                let e = match cbits(*n).max(8) {
+                    c @ ..=32 => format!("((u{c})((UP){a} - (UP){b}))"),
+                    c => format!("((u{c})(UP){a} - (u{c})(UP){b})"),
+                };
+                if roomy(t) { format!("({})", Func::cut(&e, *n)) } else { e }
             }
-            (Ty::Int(n), c) => format!("((u{})(UP){})", cbits(*n), self.addr(c)?),
+            (Ty::Int(n), c) => {
+                let e = format!("((u{})(UP){})", cbits(*n).max(8), self.addr(c)?);
+                if roomy(t) { format!("({})", Func::cut(&e, *n)) } else { e }
+            }
             (Ty::F32 | Ty::F64, Const::Float(b)) => cfloat(*b, t)?,
             (Ty::F32 | Ty::F64, _) => cfloat(0, t)?,
             (Ty::Struct(f, _), c) => {
@@ -856,11 +872,12 @@ impl<'a, 'm> Func<'a, 'm> {
                         let name = format!("__fix{}{k}fti", if signed { "" } else { "uns" });
                         let ft = self.cx.cty(from)?;
                         let f = self.cx.lib(&name, "u128", &[&ft]);
-                        format!("{f}({v})")
+                        if *n == 128 { format!("{f}({v})") } else { format!("and128({f}({v}), {})", int_lit((1u128 << n) - 1, 128)) }
                     }
                     64 if signed => Self::cut(&format!("(u64)(i64){v}"), *n),
-                    64 => format!("(u64){v}"),
-                    32 if !signed => format!("(u32){v}"),
+                    // A number too large for the type gives any value, but one of the type.
+                    64 => Self::cut(&format!("(u64){v}"), *n),
+                    32 if !signed => Self::cut(&format!("(u32){v}"), *n),
                     _ => Self::cut(&format!("(u32)(i32){v}"), *n),
                 }
             }
@@ -948,6 +965,15 @@ impl<'a, 'm> Func<'a, 'm> {
                         }
                     }
                 }
+                // Memory that nobody wrote may hold bits above the highest one.
+                if load && *n != 1 && *n % 8 != 0 {
+                    let e = if cbits(*n) == 128 {
+                        format!("and128({val}, {})", int_lit((1u128 << n) - 1, 128))
+                    } else {
+                        Self::cut(val, *n)
+                    };
+                    self.line(&format!("{val} = {e};"));
+                }
             }
             Ty::Ptr | Ty::F32 | Ty::F64 => {
                 let c = self.cx.cty(t)?;
@@ -1021,6 +1047,17 @@ impl<'a, 'm> Func<'a, 'm> {
         })
     }
 
+    /// Makes the value of `e` one that stays. A C variable nobody has set may read differently each time.
+    fn settle(&mut self, t: &Ty, e: &str) {
+        match t {
+            Ty::Struct(f, _) => f.iter().enumerate().for_each(|(i, t)| self.settle(t, &format!("{e}.f{i}"))),
+            Ty::Array(n, t) => (0..*n).for_each(|i| self.settle(t, &format!("{e}.e[{i}]"))),
+            Ty::Int(256) => ["hi", "lo"].iter().for_each(|h| self.settle(&Ty::Int(128), &format!("{e}.{h}"))),
+            Ty::Int(65..) => ["hi", "lo"].iter().for_each(|h| self.settle(&Ty::Int(64), &format!("{e}.{h}"))),
+            _ => self.line(&format!("__asm__(\"\" : \"+g\"({e}));")),
+        }
+    }
+
     /// Leaves block `from` for `to`: sets the phi nodes there, all at once, and jumps.
     fn edge(&mut self, from: u32, to: u32) -> Res<String> {
         let mut s = String::new();
@@ -1030,7 +1067,7 @@ impl<'a, 'm> Func<'a, 'm> {
             for (r, t, vals) in &list {
                 let Some((v, _)) = vals.iter().find(|x| x.1 == from) else { return Err("phi misses a block".into()) };
                 self.types[*r as usize] = Some(t.clone());
-                if matches!(v, Val::Const(Const::Undef)) || matches!(v, Val::Local(l) if l == r) {
+                if matches!(v, Val::Const(Const::Undef)) && !roomy(t) || matches!(v, Val::Local(l) if l == r) {
                     continue;
                 }
                 let e = self.v(v, t)?;
@@ -1183,8 +1220,11 @@ impl<'a, 'm> Func<'a, 'm> {
                 self.set(r, t, &format!("{c} ? {a} : {b}"));
             }
             Op::Freeze(t, v) => {
-                let v = self.v(v, t)?;
-                self.set(r, t, &v);
+                let e = self.v(v, t)?;
+                self.set(r, t, &e);
+                if let (Some(r), Val::Local(_)) = (r, v) {
+                    self.settle(t, &format!("v{r}"));
+                }
             }
             Op::Extract(t, v, idx) => {
                 let mut e = self.v(v, t)?;
@@ -1196,7 +1236,7 @@ impl<'a, 'm> Func<'a, 'm> {
             }
             Op::Insert(t, v, et, ev, idx) => {
                 let Some(r) = r else { return Ok(()) };
-                let v0 = if matches!(v, Val::Const(Const::Undef)) { None } else { Some(self.v(v, t)?) };
+                let v0 = if matches!(v, Val::Const(Const::Undef)) && !roomy(t) { None } else { Some(self.v(v, t)?) };
                 self.types[r as usize] = Some(t.clone());
                 if let Some(v0) = v0 {
                     self.line(&format!("v{r} = {v0};"));
@@ -1866,6 +1906,56 @@ fn path(e: &mut String, t: &Ty, i: u32) -> Res<Ty> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn undefined_bits_stay_inside_their_type() {
+        let of = |ty: &str| {
+            let ir = format!(
+                "target datalayout = \"E-p:32:16\"\ndefine {ty} @f(i1 %0, {ty} %1) {{\n  br i1 %0, label %3, label %4\n\n3:\n  br label %4\n\n\
+                 4:\n  %5 = phi {ty} [ undef, %2 ], [ %1, %3 ]\n  ret {ty} %5\n}}\n"
+            );
+            crate::translate(&ir, &crate::Options::default()).unwrap().matches("v5 = ").count()
+        };
+        // Set on both ways, and where any bits will do only on one.
+        assert_eq!(["i1", "i24", "i48", "i56", "{ i32, i24 }"].map(of), [2; 5]);
+        assert_eq!(["i8", "i16", "i32", "i64", "ptr", "{ i32, i8 }"].map(of), [1; 6]);
+        assert_eq!(["i7", "i17", "i100", "[2 x i24]", "{ i32, { i8, i1 } }"].map(of), [2; 5]);
+    }
+
+    /// Everywhere else a value can come from something undefined.
+    #[test]
+    fn values_stay_inside_their_type() {
+        let of = |ty: &str, op: &str| {
+            let ir = format!(
+                "target datalayout = \"E-p:32:16\"\n@g = global i32 0\n\ndefine {ty} @f(ptr %0, float %1, {ty} %2) {{\n  %4 = {op}\n  ret {ty} %4\n}}\n"
+            );
+            let c = crate::translate(&ir, &crate::Options::default()).unwrap();
+            c.lines().filter_map(|l| l.trim().strip_prefix("v4 = ")).last().unwrap_or(&c).to_string()
+        };
+        for (ty, max) in [("i7", "0x7fu"), ("i17", "0x1ffffu"), ("i24", "0xffffffu"), ("i48", "0xffffffffffffull")] {
+            assert!(of(ty, &format!("fptoui float %1 to {ty}")).ends_with(&format!("& {max};")));
+            assert!(of(ty, &format!("fptosi float %1 to {ty}")).ends_with(&format!("& {max};")));
+            assert!(of(ty, &format!("select i1 true, {ty} ptrtoint (ptr @g to {ty}), {ty} %2")).contains(&format!("& {max})")));
+            assert!(of(ty, &format!("select i1 true, {ty} poison, {ty} %2")).contains("? 0"));
+            assert!(of(ty, &format!("freeze {ty} undef")).starts_with('0'));
+        }
+        assert!(of("i1", "select i1 true, i1 ptrtoint (ptr @g to i1), i1 %2").contains("& 1)"));
+        // Whole bytes fill an i24; an i17 leaves room in the third.
+        assert!(of("i17", "load i17, ptr %0, align 4").ends_with("& 0x1ffffu;"));
+        assert!(of("i7", "load i7, ptr %0, align 1").ends_with("& 0x7fu;"));
+        assert!(of("i100", "load i100, ptr %0, align 4").starts_with("and128(v4, "));
+        assert!(!of("i24", "load i24, ptr %0, align 4").contains('&'));
+        assert!(!of("i32", "load i32, ptr %0, align 4").contains('&') && !of("i32", "fptoui float %1 to i32").contains('&'));
+    }
+
+    #[test]
+    fn frozen_values_stay_the_same() {
+        let of = |ty: &str| {
+            let ir = format!("define {ty} @f({ty} %0) {{\n  %2 = freeze {ty} %0\n  ret {ty} %2\n}}\n");
+            crate::translate(&ir, &crate::Options::default()).unwrap().matches("\"+g\"(v2").count()
+        };
+        assert_eq!(["i1", "i24", "i64", "ptr", "i128", "{ i32, i56 }", "[3 x i8]"].map(of), [1, 1, 1, 1, 2, 2, 3]);
+    }
+
     #[test]
     fn products_of_64_bits() {
         let of = |body: &str| {
