@@ -1857,7 +1857,11 @@ impl<'a, 'm> Func<'a, 'm> {
             ];
             for (i, f, k) in LIBM {
                 if is(i) {
-                    let f = self.cx.lib(&format!("{f}{s}"), &ft, &vec![&*ft; k]);
+                    let name = format!("{f}{s}");
+                    let f = self.cx.lib(&name, &ft, &vec![&*ft; k]);
+                    if let "floorf" | "ceilf" | "truncf" = &*name {
+                        return set(self, &format!("WHOLE({name}, {f}, {})", a[0]));
+                    }
                     return set(self, &format!("{f}({})", a[..k].join(", ")));
                 }
             }
@@ -2009,6 +2013,22 @@ mod tests {
         assert!(!of("%0", "sub i32 %6, %0") && !of("3", "xor i32 %5, %0"));
         assert!(of("undef", "sub i32 %6, %0") && of("%1", "sub i32 %6, %0") && of("%0", "sub i32 %6, %1"));
         assert!(of("%0", "load i32, ptr %2, align 4") && of("3", "select i1 true, i32 %1, i32 %0"));
+    }
+
+    /// Only for f32.
+    #[test]
+    fn whole_numbers_of_f32() {
+        let of = |ty: &str, name: &str, short: &str| {
+            let ir = format!(
+                "define {ty} @f({ty} %0) {{\n  %2 = call {ty} @llvm.{name}.{short}({ty} %0)\n  ret {ty} %2\n}}\n\ndeclare {ty} @llvm.{name}.{short}({ty})\n"
+            );
+            crate::translate(&ir, &crate::Options::default()).unwrap()
+        };
+        for name in ["floor", "ceil", "trunc"] {
+            assert!(of("float", name, "f32").contains(&format!("v2 = WHOLE({name}f, ")));
+            assert!(!of("double", name, "f64").contains(" = WHOLE("));
+        }
+        assert!(!of("float", "rint", "f32").contains(" = WHOLE(") && !of("float", "round", "f32").contains(" = WHOLE("));
     }
 
     #[test]

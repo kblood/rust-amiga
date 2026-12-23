@@ -229,6 +229,26 @@ INL f32 copysign32(f32 a, f32 b) { return bits_f32((f32_bits(a) & 0x7fffffff) | 
 INL f64 copysign64(f64 a, f64 b) {
     return bits_f64((f64_bits(a) & 0x7fffffffffffffffULL) | (f64_bits(b) & 0x8000000000000000ULL));
 }
+/* A target's own header may define IR2C_NEAREST(i, x): the i32 i becomes one of the two whole numbers next to x, which
+   lies between -2^23 and 2^23. Then these need no call. From 2^23 on every f32 is a whole number. */
+#ifdef IR2C_NEAREST
+#define WHOLE(F, OFF, FIX) \
+INL f32 whole_##F(f32 x) { \
+    if (!(__builtin_fabsf(x) < 0x1p23f)) return x; \
+    i32 i; \
+    IR2C_NEAREST(i, x); \
+    f32 f = (f32)i; \
+    if (OFF) f = f FIX; \
+    return f == 0 ? __builtin_copysignf(0, x) : f; \
+}
+WHOLE(floorf, f > x, - 1)
+WHOLE(ceilf, f < x, + 1)
+#undef WHOLE
+INL f32 whole_truncf(f32 x) { return x < 0 ? whole_ceilf(x) : whole_floorf(x); }
+#define WHOLE(F, LIB, x) whole_##F(x)
+#else
+#define WHOLE(F, LIB, x) LIB(x)
+#endif
 /* As compiler-rt does it, step by step in the type itself: other ways give other last bits. */
 #define POWI(T, S, ROUND) \
 INL T powi##S(T x, i32 n) { \

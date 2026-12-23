@@ -27,6 +27,11 @@
 #define IR2C_SMUL32(hi, lo, a, b) __asm__("muls.l %3,%0:%1" : "=d"(hi), "=d"(lo) : "1"(a), "dmi"(b) : "cc")
 #endif
 
+#ifdef __HAVE_68881__
+/* Which way it rounds does not matter. FINTRZ would be shorter, but a real 68040 has it only in software. */
+#define IR2C_NEAREST(i, x) __asm__("fmove.l %1,%0" : "=d"(i) : "f"(x) : "cc")
+#endif
+
 #if IR2C_PART == 0
 /* int amiga_on_stack(struct StackSwapStruct *, int (*)(void)) calls a function on another stack,
    amiga_leave(int) ends that call from anywhere. */
