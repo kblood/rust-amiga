@@ -171,6 +171,7 @@ struct Parser<'a> {
 struct Found {
     byval: Option<Ty>,
     noreturn: bool,
+    noundef: bool,
 }
 
 pub fn parse(text: &str) -> Res<Module> {
@@ -378,6 +379,7 @@ impl<'a> Parser<'a> {
                             self.need(b')')?;
                         }
                         "noreturn" => found.noreturn = true,
+                        "noundef" => found.noundef = true,
                         "align" | "cc" | "alignstack" if !self.is(b'(') => {
                             self.bump();
                         }
@@ -753,7 +755,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => u32::MAX,
             };
-            params.push(Param { ty, byval: found.byval, id });
+            params.push(Param { ty, byval: found.byval, noundef: found.noundef, id });
             self.eat(b',');
         }
         let mut attrs = Attrs::default();

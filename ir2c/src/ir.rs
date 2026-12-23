@@ -110,6 +110,8 @@ pub struct Block {
 pub struct Param {
     pub ty: Ty,
     pub byval: Option<Ty>,
+    /// The caller never passes an undefined value.
+    pub noundef: bool,
     pub id: u32,
 }
 

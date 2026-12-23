@@ -576,12 +576,52 @@ fn const_fits_32(v: &Val) -> (bool, bool) {
     }
 }
 
+/// Whether nothing sets the C variable of `v`: a phi or insertvalue has an undefined value there, and any bits will do.
+fn unset(v: &Val, t: &Ty) -> bool {
+    matches!(v, Val::Const(Const::Undef)) && !roomy(t)
+}
+
+/// Of each value: whether it may come from a C variable or from memory that nobody has set. Only `freeze` asks.
+fn loose(f: &Function) -> Vec<bool> {
+    let mut loose = vec![false; f.locals as usize];
+    if !f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(i.op, Op::Freeze(..))) {
+        return loose;
+    }
+    for p in f.params.iter().filter(|p| p.id != u32::MAX) {
+        loose[p.id as usize] = !p.noundef && p.byval.is_none();
+    }
+    // Loops lead values back to a phi above, so until nothing changes.
+    let mut again = true;
+    while again {
+        again = false;
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            let Some(r) = i.res.filter(|r| !loose[*r as usize]) else { continue };
+            let from = |v: &Val| matches!(v, Val::Local(l) if loose[*l as usize]);
+            let now = match &i.op {
+                Op::Phi(t, vals) => vals.iter().any(|(v, _)| unset(v, t) || from(v)),
+                Op::Insert(t, v, _, e, _) => unset(v, t) || from(v) || from(e),
+                Op::Bin(_, _, a, b) | Op::ICmp(_, _, a, b) | Op::FCmp(_, _, a, b) => from(a) || from(b),
+                Op::FNeg(_, v) | Op::Cast(_, _, v, _) | Op::Extract(_, v, _) => from(v),
+                Op::Gep { base, idx, .. } => from(base) || idx.iter().any(|(_, v)| from(v)),
+                Op::Select(c, _, a, b) => from(c) || from(a) || from(b),
+                Op::Freeze(..) | Op::Alloca { .. } => false,
+                _ => true,
+            };
+            loose[r as usize] = now;
+            again |= now;
+        }
+    }
+    loose
+}
+
 struct Func<'a, 'm> {
     cx: &'a mut Cx<'m>,
     f: &'a Function,
     types: Vec<Option<Ty>>,
     /// Of 64-bit values: whether they are known to fit in a u32 and in an i32.
     fits: Vec<(bool, bool)>,
+    /// See [`loose`].
+    loose: Vec<bool>,
     out: String,
     decls: String,
     /// phi nodes per label: (result, type, [(value, from)])
@@ -603,7 +643,7 @@ impl<'a, 'm> Func<'a, 'm> {
                 }
             }
         }
-        Func { cx, f, types: vec![None; f.locals as usize], fits, out: String::new(), decls: String::new(), phis, tmp: 0 }
+        Func { cx, f, types: vec![None; f.locals as usize], fits, loose: loose(f), out: String::new(), decls: String::new(), phis, tmp: 0 }
     }
 
     fn run(mut self) -> Res<String> {
@@ -1067,7 +1107,7 @@ impl<'a, 'm> Func<'a, 'm> {
             for (r, t, vals) in &list {
                 let Some((v, _)) = vals.iter().find(|x| x.1 == from) else { return Err("phi misses a block".into()) };
                 self.types[*r as usize] = Some(t.clone());
-                if matches!(v, Val::Const(Const::Undef)) && !roomy(t) || matches!(v, Val::Local(l) if l == r) {
+                if unset(v, t) || matches!(v, Val::Local(l) if l == r) {
                     continue;
                 }
                 let e = self.v(v, t)?;
@@ -1222,7 +1262,9 @@ impl<'a, 'm> Func<'a, 'm> {
             Op::Freeze(t, v) => {
                 let e = self.v(v, t)?;
                 self.set(r, t, &e);
-                if let (Some(r), Val::Local(_)) = (r, v) {
+                if let (Some(r), Val::Local(l)) = (r, v)
+                    && self.loose[*l as usize]
+                {
                     self.settle(t, &format!("v{r}"));
                 }
             }
@@ -1236,7 +1278,7 @@ impl<'a, 'm> Func<'a, 'm> {
             }
             Op::Insert(t, v, et, ev, idx) => {
                 let Some(r) = r else { return Ok(()) };
-                let v0 = if matches!(v, Val::Const(Const::Undef)) && !roomy(t) { None } else { Some(self.v(v, t)?) };
+                let v0 = if unset(v, t) { None } else { Some(self.v(v, t)?) };
                 self.types[r as usize] = Some(t.clone());
                 if let Some(v0) = v0 {
                     self.line(&format!("v{r} = {v0};"));
@@ -1954,6 +1996,19 @@ mod tests {
             crate::translate(&ir, &crate::Options::default()).unwrap().matches("\"+g\"(v2").count()
         };
         assert_eq!(["i1", "i24", "i64", "ptr", "i128", "{ i32, i56 }", "[3 x i8]"].map(of), [1, 1, 1, 1, 2, 2, 3]);
+
+        // Only where something undefined can get there; the way round the loop counts as well.
+        let of = |start: &str, step: &str| {
+            let ir = format!(
+                "define i32 @f(i32 noundef %0, i32 %1, ptr %2) {{\n  br label %4\n\n4:\n  %5 = phi i32 [ {start}, %3 ], [ %8, %4 ]\n  \
+                 %6 = freeze i32 %5\n  %7 = {step}\n  %8 = add i32 %7, 1\n  %9 = icmp eq i32 %6, 7\n  br i1 %9, label %10, label %4\n\n\
+                 10:\n  ret i32 %6\n}}\n"
+            );
+            crate::translate(&ir, &crate::Options::default()).unwrap().contains("\"+g\"")
+        };
+        assert!(!of("%0", "sub i32 %6, %0") && !of("3", "xor i32 %5, %0"));
+        assert!(of("undef", "sub i32 %6, %0") && of("%1", "sub i32 %6, %0") && of("%0", "sub i32 %6, %1"));
+        assert!(of("%0", "load i32, ptr %2, align 4") && of("3", "select i1 true, i32 %1, i32 %0"));
     }
 
     #[test]
