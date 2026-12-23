@@ -128,6 +128,8 @@ the usual notice for Rust's libraries (MIT or Apache-2.0) and for the crates it 
   picture there and still be right on the Amiga: Skiff for BigMig does.
 - To compare results with a PC's, the PC program needs the same sines and logarithms: `crates/same-maths` puts Rust's own
   in the place of the PC's C library.
+- Programs hold the names of source files, for the messages of a panic. `cargo amiga` shortens them, so your own folders
+  are not in them (`cargo\registry\...`, `rust\library\...`).
 - A crate that uses `amiga` together with `std` takes it with `default-features = false`.
 - Programs with a window in vamos: `tools/vamos-display.py` writes what they show into PNG files.
 - `File::set_len` needs a file system that can do it; that of MiSTer's shared folder cannot and says `Unsupported`.

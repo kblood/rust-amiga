@@ -147,6 +147,17 @@ fn stamp(linker: &Path) -> String {
     time.ok().and_then(|(n, t)| Some(format!("{n:x}-{:x}", t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()))).unwrap_or_default()
 }
 
+/// rustc takes the last one that fits, so the innermost folders come last.
+fn remap(mut folders: Vec<(PathBuf, String)>) -> Vec<String> {
+    folders.sort_by_key(|(folder, _)| folder.components().count());
+    folders.iter().map(|(folder, name)| format!("--remap-path-prefix={}={name}", folder.display())).collect()
+}
+#[test]
+fn inner_folders_come_last() {
+    let flags = remap([("/home/a/games/x", "x"), ("/home/a", "~"), ("/home/a/.cargo", "cargo")].map(|(f, n)| (f.into(), n.into())).into());
+    assert_eq!(flags, ["--remap-path-prefix=/home/a=~", "--remap-path-prefix=/home/a/.cargo=cargo", "--remap-path-prefix=/home/a/games/x=x"]);
+}
+
 struct Setting {
     tools: Tools,
     home: PathBuf,
@@ -168,6 +179,17 @@ impl Setting {
         self.home.join("m68k-amigaos.json")
     }
 
+    /// Programs hold the names of source files, for the messages of a panic. With these flags they do not begin with
+    /// the folders of the one who built them, which often hold a person's name.
+    fn short_names(&self, project: Option<&Project>) -> Vec<String> {
+        let home = std::env::home_dir();
+        let cargo = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| Some(home.as_ref()?.join(".cargo")));
+        let mut folders = vec![(home, "~".to_string()), (cargo, "cargo".into()), (Some(self.home.clone()), "rust".into())];
+        folders.extend(project.into_iter().flat_map(Project::local).map(|(name, folder)| (Some(folder), name)));
+        let folders = folders.into_iter().filter_map(|(folder, name)| Some((std::path::absolute(folder?).ok()?, name)));
+        remap(folders.filter(|(folder, _)| folder.parent().is_some()).collect())
+    }
+
     /// cargo with all it needs to know. `project` is None for commands outside a project.
     fn cargo(&self, command: &str, args: &[String], m: &Machine, project: Option<&Project>) -> Command {
         let package = project.and_then(|p| p.members.iter().find(|m| p.chosen.contains(&m.id)));
@@ -176,13 +198,16 @@ impl Setting {
         c.arg(command).arg("--target").arg(self.target());
         c.args(["-Zjson-target-spec", "-Zbuild-std=std,panic_abort", "-Zbuild-std-features=compiler-builtins-mem"]);
         // The standard library has the random numbers the crate `getrandom` asks for.
-        let random = r#"--cfg=getrandom_backend="custom""#;
-        if let Some(old) = std::env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-            c.env("CARGO_ENCODED_RUSTFLAGS", format!("{}\x1f{random}", old.to_string_lossy()));
-        } else if let Some(old) = std::env::var_os("RUSTFLAGS") {
-            c.env("RUSTFLAGS", format!("{} {random}", old.to_string_lossy()));
+        let mut rust = vec![r#"--cfg=getrandom_backend="custom""#.to_string()];
+        rust.extend(self.short_names(project));
+        let old = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+            Ok(f) => Some(f),
+            Err(_) => std::env::var("RUSTFLAGS").ok().map(|f| f.split_whitespace().collect::<Vec<_>>().join("\x1f")),
+        };
+        if let Some(old) = old.filter(|f| !f.is_empty()) {
+            c.env("CARGO_ENCODED_RUSTFLAGS", format!("{}\x1f{old}", rust.join("\x1f")));
         } else {
-            c.arg("--config").arg(format!("target.m68k-amigaos.rustflags=[{random:?}]"));
+            c.arg("--config").arg(format!("target.m68k-amigaos.rustflags={rust:?}"));
         }
         // cargo does not notice when only the linker's flags change. A `cfg` for the project's own packages
         // tells it, and leaves everything else as it is; programs for several machines stay side by side.

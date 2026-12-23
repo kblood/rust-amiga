@@ -126,6 +126,12 @@ impl Project {
         Ok(Project { target_dir: text(&data["target_directory"]).into(), members, chosen, data, tree })
     }
 
+    /// Name and folder of the packages that lie in a folder of their own and not in cargo's store.
+    pub fn local(&self) -> Vec<(String, PathBuf)> {
+        let packages = self.data["packages"].as_array().into_iter().flatten().filter(|p| p["source"].is_null());
+        packages.filter_map(|p| Some((text(&p["name"]), Path::new(p["manifest_path"].as_str()?).parent()?.into()))).collect()
+    }
+
     /// Name and version of each crate that gets into the program. `cargo metadata` knows them only for all packages of a
     /// workspace together, with the features any of them switches on.
     fn used(&mut self) -> Option<HashSet<String>> {
