@@ -53,7 +53,7 @@ events     Prints what comes from keyboard and mouse until its window is closed.
   screen   opens a screen of its own: true colour on a graphics card, else 256 colours
   direct   with screen: writes into the graphics card's memory itself
 
-In the emulator vamos (amitools 0.10.2) selftest-040fpu shows four wrong groups and bounce-040fpu
-another checksum: its square root instructions FSSQRT and FDSQRT give wrong results. The same
+In the emulator vamos (amitools 0.10.2) selftest-040fpu shows four wrong groups, bounce-040fpu
+another checksum and traffic-040fpu no cars: its square root instructions FSSQRT and FDSQRT give wrong results. The same
 programs with a computed square root are right there. skiff-bigmig draws nothing but its sky and text
 in vamos for the same reason (last_picture=9bd04999).
