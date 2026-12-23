@@ -51,8 +51,9 @@ An existing project needs no change: the same commands work in its folder. What 
     stack = 2097152             # bytes of stack; default: 1 MB
     flags = "--opt=Os"          # more options for the linker, all of them in `amiga-ld --help`
 
-`--opt=Os` makes a large program a good deal smaller. `--heap-lists=2048` makes one that uses many large blocks
-hold less memory: freed blocks above that size go back to AmigaOS.
+`--opt=Os` makes a program smaller and a little slower: the city demo 252 KB instead of 344 KB, and 6 % more time for
+a picture on BigMig. `--heap-lists=2048` makes one that uses many large blocks hold less memory: freed blocks above
+that size go back to AmigaOS.
 
 | `--for` | |
 |---|---|
