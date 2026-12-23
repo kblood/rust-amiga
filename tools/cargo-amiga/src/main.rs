@@ -47,7 +47,7 @@ struct Args {
     entry: String,
     cpu: String,
     opt: String,
-    gcc_opt: String,
+    gcc_opt: Option<String>,
     gcc_flags: Vec<String>,
     keep: Vec<String>,
     no_cas: bool,
@@ -64,8 +64,8 @@ struct Args {
 const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give options with -C link-arg=...
   --cpu=68020|68030|68040|68060   processor (default 68040)
   --fpu=yes|no                    whether it has an FPU (default yes; without one floats are slow)
-  --opt=O0..O3|Os|Oz              LLVM's optimisation (default O3)
-  --gcc-opt=-O2                   GCC's optimisation
+  --opt=O0..O3|Os|Oz              LLVM's optimisation (default O3); Os and Oz make small programs
+  --gcc-opt=-O2                   GCC's optimisation (default -O2, and -Os with --opt=Os or Oz)
   --gcc-flag=FLAG                 any other flag for GCC
   --sqrt=fpu|software             software for vamos, whose FSSQRT and FDSQRT are wrong
   --f32=fpu|stored                stored for BigMig, whose FPU rounds f32 results only when it writes them
@@ -88,7 +88,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         entry: ENTRY.into(),
         cpu: "68040".into(),
         opt: "O3".into(),
-        gcc_opt: "-O2".into(),
+        gcc_opt: None,
         gcc_flags: vec![],
         keep: vec![],
         no_cas: false,
@@ -124,8 +124,13 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
                 }
                 a.cpu = v.into()
             }
-            "--opt" => a.opt = v.into(),
-            "--gcc-opt" => a.gcc_opt = v.into(),
+            "--opt" => {
+                if !["O0", "O1", "O2", "O3", "Os", "Oz"].contains(&v) {
+                    return Err(format!("unknown optimisation {v}"));
+                }
+                a.opt = v.into()
+            }
+            "--gcc-opt" => a.gcc_opt = Some(v.into()),
             "--gcc-flag" => a.gcc_flags.push(x["--gcc-flag=".len()..].into()),
             "--keep" => a.keep.push(v.into()),
             "--atomics" => a.no_cas = v == "forbid",
@@ -246,9 +251,17 @@ fn real_main() -> Result<(), String> {
         for k in &a.keep {
             keep = format!("{keep},{k}");
         }
+        // `lto` has no Os and Oz of its own: there the functions themselves say that they shall be small.
+        let plain = format!("internalize,globaldce,lto<{}>", a.opt);
+        let (first, lto) = match &*a.opt {
+            "Os" => (&["-force-attribute=optsize"][..], "forceattrs,internalize,globaldce,lto<O2>"),
+            "Oz" => (&["-force-attribute=optsize", "-force-attribute=minsize"][..], "forceattrs,internalize,globaldce,lto<O2>"),
+            _ => (&[][..], plain.as_str()),
+        };
         run(
             Command::new(bin.join("opt"))
-                .arg(format!("-passes=internalize,globaldce,lto<{}>,function(scalarizer<load-store>),globaldce", a.opt))
+                .arg(format!("-passes={lto},function(scalarizer<load-store>),globaldce"))
+                .args(first)
                 .arg(format!("-internalize-public-api-list={keep}"))
                 .args(["-vectorize-loops=false", "-vectorize-slp=false", "-strip-debug", "-S"])
                 .arg(file("all.bc"))
@@ -278,12 +291,13 @@ fn real_main() -> Result<(), String> {
         write(&file("all.c"), c.as_bytes())?;
         drop((ir, c));
         let gcc = gcc()?;
+        let gcc_opt = a.gcc_opt.as_deref().unwrap_or(if matches!(&*a.opt, "Os" | "Oz") { "-Os" } else { "-O2" });
         let part = |n: u32| file(&format!("part{n}.o"));
         let compile = |n: u32| {
             let mut gcc = Command::new(&gcc);
             gcc.arg(format!("-DIR2C_PART={n}"))
                 .arg(format!("-m{}", a.cpu))
-                .args([if a.soft_float { "-msoft-float" } else { "-mhard-float" }, &a.gcc_opt])
+                .args([if a.soft_float { "-msoft-float" } else { "-mhard-float" }, gcc_opt])
                 // The meaning of the IR, not of C: signed overflow wraps, any pointer may be null
                 // or point to any type, loops may run for ever.
                 .args(["-ffreestanding", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"])

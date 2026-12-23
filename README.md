@@ -49,6 +49,9 @@ An existing project needs no change: the same commands work in its folder. What 
     for = ["bigmig", "68020"]   # machines to build for; default: bigmig
     files = ["data"]            # what the program wants beside it; default: the folder `assets`, if there is one
     stack = 2097152             # bytes of stack; default: 1 MB
+    flags = "--opt=Os"          # more options for the linker, all of them in `amiga-ld --help`
+
+`--opt=Os` makes a large program a good deal smaller.
 
 | `--for` | |
 |---|---|
