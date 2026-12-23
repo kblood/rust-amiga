@@ -55,6 +55,7 @@ struct Args {
     soft_sqrt: bool,
     stored_f32: bool,
     stack: u32,
+    heap_lists: u32,
     part_size: usize,
     symbols: bool,
     save: bool,
@@ -72,6 +73,8 @@ const HELP: &str = "amiga-ld: linker for Rust on AmigaOS. Called by rustc; give 
                                   to memory; a real 68040 needs it not (default fpu)
   --atomics=cas|forbid            how 32-bit atomics are done (default cas)
   --stack=BYTES                   stack the program gives itself (default 1048576)
+  --heap-lists=BYTES              the heap keeps freed blocks up to this size for itself, 64 to 32768; larger ones
+                                  go back to AmigaOS: less memory held, more calls (default 32768)
   --part-size=BYTES               C text GCC gets at once in a large program (default 3145728)
   --keep=SYMBOL                   keep a function that only assembly refers to
   --symbols                       write symbols into the executable
@@ -96,6 +99,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         soft_sqrt: false,
         stored_f32: false,
         stack: 1 << 20,
+        heap_lists: 32768,
         part_size: PART,
         symbols: false,
         save: false,
@@ -138,6 +142,10 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             "--sqrt" => a.soft_sqrt = v == "software",
             "--f32" => a.stored_f32 = v == "stored",
             "--stack" => a.stack = v.parse().map_err(|_| "--stack needs a number of bytes")?,
+            "--heap-lists" => {
+                a.heap_lists =
+                    v.parse().ok().filter(|n| (64..=32768).contains(n)).ok_or("--heap-lists needs a number from 64 to 32768")?
+            }
             "--part-size" => a.part_size = v.parse().map_err(|_| "--part-size needs a number of bytes")?,
             "--symbols" => a.symbols = true,
             "--save-temps" => a.save = true,
@@ -204,6 +212,12 @@ fn is_bitcode(d: &[u8]) -> bool {
     d.starts_with(b"BC\xc0\xde") || d.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
 }
 
+/// What the target's description says under this name.
+fn target(name: &str) -> &'static str {
+    let all = include_str!("../../../targets/m68k-amigaos.json");
+    all.split_once(&format!("\"{name}\": \"")).and_then(|(_, v)| v.split_once('"')).expect(name).0
+}
+
 fn real_main() -> Result<(), String> {
     let more = std::env::var("AMIGA_LD_FLAGS").unwrap_or_default();
     let a = parse(std::env::args().skip(1).chain(more.split_whitespace().map(String::from)).collect())?;
@@ -238,6 +252,16 @@ fn real_main() -> Result<(), String> {
 
     if !bitcode.is_empty() {
         let bin = llvm_bin()?;
+        // As a constant that `opt` sees, for then an allocation whose size is known needs no test when the program runs.
+        let settings = file("settings.ll");
+        let text = format!(
+            "target datalayout = \"{}\"\ntarget triple = \"{}\"\n@amiga_heap_lists = constant i32 {}, align 4\n",
+            target("data-layout"),
+            target("llvm-target"),
+            a.heap_lists
+        );
+        write(&settings, text.as_bytes())?;
+        bitcode.push(settings);
         let list: String = bitcode.iter().map(|p| format!("\"{}\"\n", p.display().to_string().replace('\\', "/"))).collect();
         write(&file("inputs.txt"), list.as_bytes())?;
         run(

@@ -5,7 +5,7 @@
 use super::os::*;
 use core::ptr::null_mut;
 
-/// Sizes 8 to 64 in steps of 8, then four steps for each doubling up to `LARGEST`.
+/// Sizes 8 to 64 in steps of 8, then four steps for each doubling up to `LARGEST`, or as far as `lists` says.
 const LARGEST: usize = 32768;
 const CLASSES: usize = 8 + 9 * 4;
 const FIRST_PIECE: u32 = 128 << 10;
@@ -25,6 +25,17 @@ struct Heap {
     left: usize,
     piece: u32,
     big: *mut Big,
+}
+
+#[allow(non_upper_case_globals)]
+unsafe extern "C" {
+    /// Set by `amiga-ld --heap-lists=BYTES`: at most `LARGEST`, and the same all the time.
+    static amiga_heap_lists: u32;
+}
+/// Blocks up to this size come from the lists, larger ones from AmigaOS.
+#[inline]
+fn lists() -> usize {
+    unsafe { amiga_heap_lists as usize }
 }
 
 static mut HEAP: Heap =
@@ -137,11 +148,11 @@ unsafe fn small(size: usize) -> *mut u8 {
 pub unsafe fn alloc(size: usize, align: usize) -> *mut u8 {
     let _alone = Alone::new();
     if align <= 8 {
-        return if size <= LARGEST { small(size) } else { big(size, 0) };
+        return if size <= lists() { small(size) } else { big(size, 0) };
     }
     // The true address stands in front of the block.
     let Some(total) = size.checked_add(align) else { return null_mut() };
-    let p = if total <= LARGEST { small(total) } else { big(total, 0) };
+    let p = if total <= lists() { small(total) } else { big(total, 0) };
     if p.is_null() {
         return p;
     }
@@ -153,7 +164,7 @@ pub unsafe fn alloc(size: usize, align: usize) -> *mut u8 {
 /// # Safety
 /// As for `GlobalAlloc::alloc_zeroed`.
 pub unsafe fn alloc_zeroed(size: usize, align: usize) -> *mut u8 {
-    if align <= 8 && size > LARGEST {
+    if align <= 8 && size > lists() {
         let _alone = Alone::new();
         return big(size, MEMF_CLEAR);
     }
@@ -172,7 +183,7 @@ pub unsafe fn free(mut p: *mut u8, mut size: usize, align: usize) {
         p = *(p as *mut *mut u8).sub(1);
         size += align;
     }
-    if size <= LARGEST {
+    if size <= lists() {
         let h = &mut *(&raw mut HEAP);
         let c = class(size);
         *(p as *mut *mut u8) = h.free[c];
@@ -185,7 +196,7 @@ pub unsafe fn free(mut p: *mut u8, mut size: usize, align: usize) {
 /// # Safety
 /// As for `GlobalAlloc::realloc`.
 pub unsafe fn realloc(p: *mut u8, old: usize, align: usize, new: usize) -> *mut u8 {
-    if align <= 8 && old.max(new) <= LARGEST && class(old) == class(new) {
+    if align <= 8 && old.max(new) <= lists() && class(old) == class(new) {
         return p;
     }
     let q = alloc(new, align);
