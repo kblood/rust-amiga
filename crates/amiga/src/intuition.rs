@@ -21,10 +21,15 @@ library! { [INTUITION.get()]
     pub fn UnlockPubScreen(name: Str = "a0", screen: *mut Screen = "a1") = -516;
     pub fn OpenWindowTagList(new: *mut c_void = "a0", tags: *const Tag = "a1") -> *mut Window = -606;
     pub fn OpenScreenTagList(new: *mut c_void = "a0", tags: *const Tag = "a1") -> *mut Screen = -612;
+    pub fn AllocScreenBuffer(screen: *mut Screen = "a0", bitmap: *mut BitMap = "a1", flags: u32 = "d0") -> *mut ScreenBuffer = -768;
+    pub fn FreeScreenBuffer(screen: *mut Screen = "a0", buffer: *mut ScreenBuffer = "a1") = -774;
+    pub fn ChangeScreenBuffer(screen: *mut Screen = "a0", buffer: *mut ScreenBuffer = "a1") -> u32 = -780;
 }
 
 library! { [GRAPHICS.get()]
+    pub fn WaitBlit() = -228;
     pub fn WaitTOF() = -270;
+    pub fn WaitBOVP(port: *mut ViewPort = "a0") = -402;
     pub fn ObtainBestPenA(map: *mut c_void = "a0", red: u32 = "d1", green: u32 = "d2", blue: u32 = "d3", tags: *const Tag = "a1") -> i32 = -840;
     pub fn NextDisplayInfo(last: u32 = "d0") -> u32 = -732;
     pub fn LoadRGB32(port: *mut c_void = "a0", table: *const u32 = "a1") = -882;
@@ -91,6 +96,11 @@ pub const WFLG_RMBTRAP: u32 = 1 << 16;
 pub const WFLG_NOCAREREFRESH: u32 = 1 << 17;
 
 pub const BMA_DEPTH: u32 = 4;
+pub const BMA_WIDTH: u32 = 8;
+pub const BMA_FLAGS: u32 = 12;
+pub const BMF_STANDARD: u32 = 1 << 3;
+pub const SB_SCREEN_BITMAP: u32 = 1;
+pub const SB_COPY_BITMAP: u32 = 2;
 pub const INVALID_ID: u32 = !0;
 pub const BIDTAG_NominalWidth: u32 = USER + 4;
 pub const BIDTAG_NominalHeight: u32 = USER + 5;
@@ -183,6 +193,34 @@ pub struct RastPort {
 }
 
 #[repr(C)]
+pub struct BitMap {
+    pub bytes_per_row: u16,
+    pub rows: u16,
+    pub flags: u8,
+    pub depth: u8,
+    _pad: u16,
+    pub planes: [*mut u8; 8],
+}
+
+#[repr(C)]
+pub struct ScreenBuffer {
+    pub bitmap: *mut BitMap,
+    pub info: *mut DBufInfo,
+}
+
+/// The beginning of graphics.library's `DBufInfo`.
+#[repr(C)]
+pub struct DBufInfo {
+    _link1: *mut c_void,
+    _count1: u32,
+    pub safe: Message,
+    _user1: *mut c_void,
+    _link2: *mut c_void,
+    _count2: u32,
+    pub displayed: Message,
+}
+
+#[repr(C)]
 pub struct IntuiMessage {
     pub message: Message,
     pub class: u32,
@@ -219,6 +257,8 @@ const _: () = {
     assert!(offset_of!(Screen, font) == 40);
     assert!(offset_of!(Screen, view_port) == 44);
     assert!(offset_of!(Screen, raster) == 84);
+    assert!(offset_of!(BitMap, planes) == 8);
+    assert!(offset_of!(DBufInfo, displayed) == 40);
     assert!(offset_of!(IntuiMessage, class) == 20);
     assert!(offset_of!(IntuiMessage, window) == 44);
     assert!(size_of::<InputEvent>() == 22);

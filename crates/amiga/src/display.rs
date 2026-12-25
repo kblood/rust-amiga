@@ -24,6 +24,10 @@ use core::ffi::{CStr, c_void};
 use core::fmt;
 use core::ptr::{null, null_mut};
 
+mod buffered;
+mod planar;
+use buffered::Buffered;
+
 /// Why there is no display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -165,6 +169,7 @@ impl Drop for Libraries {
 struct Open {
     window: *mut Window,
     screen: *mut Screen,
+    buffered: Option<Buffered>,
     /// Where the pens were obtained, and which.
     color_map: *mut c_void,
     pens: Vec<u8>,
@@ -175,6 +180,7 @@ struct Open {
 }
 impl Drop for Open {
     fn drop(&mut self) {
+        drop(self.buffered.take());
         unsafe {
             for pen in self.pens.drain(..) {
                 ReleasePen(self.color_map, pen as u32);
@@ -252,8 +258,12 @@ impl Dither {
     }
 }
 
+fn color_table(count: usize, colors: impl Iterator<Item = [u32; 3]>) -> Vec<u32> {
+    [(count as u32) << 16].into_iter().chain(colors.flatten()).chain([0]).collect()
+}
+
 fn load_colors(screen: &mut Screen, count: usize, colors: impl Iterator<Item = [u32; 3]>) {
-    let table: Vec<u32> = [(count as u32) << 16].into_iter().chain(colors.flatten()).chain([0]).collect();
+    let table = color_table(count, colors);
     unsafe { LoadRGB32(&mut screen.view_port as *mut _ as _, table.as_ptr()) }
 }
 
@@ -330,7 +340,7 @@ impl Display {
             open.color_map = (*public).view_port.color_map;
             UnlockPubScreen(null(), public);
         }
-        Self::finish(open, width, height)
+        Self::finish(open, width, height, false)
     }
 
     /// Opens a screen of the program's own, on a graphics card if there is one. It may be larger
@@ -379,7 +389,7 @@ impl Display {
                 [tag(WA_CustomScreen, address(open.screen)), tag(WA_Title, 0)],
             );
         }
-        Self::finish(open, width, height)
+        Self::finish(open, width, height, indexed)
     }
 
     fn prepare(title: &str) -> Result<Box<Open>, Error> {
@@ -388,6 +398,7 @@ impl Display {
         let mut open = Box::new(Open {
             window: null_mut(),
             screen: null_mut(),
+            buffered: None,
             color_map: null_mut(),
             pens: Vec::new(),
             pointer: null_mut(),
@@ -422,7 +433,7 @@ impl Display {
         OpenWindowTagList(null_mut(), tags.as_ptr())
     }
 
-    fn finish(mut open: Box<Open>, width: usize, height: usize) -> Result<Display, Error> {
+    fn finish(mut open: Box<Open>, width: usize, height: usize, indexed: bool) -> Result<Display, Error> {
         unsafe {
             let Some(window) = open.window.as_ref() else { return Err(Error::Window) };
             let screen = &mut *window.screen;
@@ -457,6 +468,9 @@ impl Display {
             if !open.screen.is_null() {
                 left = (window.width - width as i16).max(0) / 2;
                 top = (window.height - height as i16).max(0) / 2;
+            }
+            if indexed && !card && depth == 8 && left >= 0 && top >= 0 {
+                open.buffered = Buffered::new(open.screen, left as usize, top as usize, width, height);
             }
             let open = Box::into_raw(open);
             let note = amiga_own(close, open as usize);
@@ -501,6 +515,9 @@ impl Display {
     /// If the picture is too small or does not have these lines.
     pub fn show_lines(&mut self, picture: &[u32], first: usize, count: usize) {
         assert!(first + count <= self.height && picture.len() >= self.width * self.height, "picture too small");
+        if let Some(buffered) = unsafe { &mut (*self.open).buffered } {
+            buffered.wait();
+        }
         if !self.palette.is_empty() {
             // Back to the colours for dithering; only a screen of 256 colours comes here.
             self.palette.clear();
@@ -533,12 +550,24 @@ impl Display {
     pub fn show_indexed(&mut self, picture: &[u8], palette: &[u8]) {
         let (w, h) = (self.width, self.height);
         let (picture, palette) = (&picture[..w * h], &palette[..768]);
-        let screen = unsafe { (*self.open).screen };
+        let open = unsafe { &mut *self.open };
+        let screen = open.screen;
         if self.depth == 8 && self.dither.is_some() && !screen.is_null() {
-            if self.palette != palette {
-                self.palette = palette.to_vec();
+            let colors = (self.palette != palette).then(|| {
                 let color = |c: &[u8]| [c[0], c[1], c[2]].map(|v| v as u32 * 0x0101_0101);
-                load_colors(unsafe { &mut *screen }, 256, palette.chunks_exact(3).map(color));
+                color_table(256, palette.chunks_exact(3).map(color))
+            });
+            if let Some(buffered) = &mut open.buffered {
+                if buffered.show(picture, w, colors.as_deref()) && colors.is_some() {
+                    self.palette.clear();
+                    self.palette.extend_from_slice(palette);
+                }
+                return;
+            }
+            if let Some(colors) = &colors {
+                self.palette.clear();
+                self.palette.extend_from_slice(palette);
+                unsafe { LoadRGB32((&raw mut (*screen).view_port).cast(), colors.as_ptr()) };
             }
             let (left, top) = (self.left as i32, self.top as i32);
             unsafe { WriteChunkyPixels(self.raster(), left, top, left + w as i32 - 1, top + h as i32 - 1, picture.as_ptr(), w as i32) }
