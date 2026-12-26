@@ -1,0 +1,10 @@
+[package]
+name = "example-parts"
+description = "What the packer writes and the game reads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+amiga-bare-format.workspace = true

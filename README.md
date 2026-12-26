@@ -19,6 +19,7 @@ LLVM's own m68k code generator makes wrong code today ([faults/](faults/README.m
 - Whole Bevy games with 3D pictures, through the repository `bevy-retro` ([below](#a-bevy-game)). Its example Skiff runs
   at 19.5 to 19.7 pictures a second on BigMig at 800 MHz (320x200, 256 colours, graphics card), and its pictures have
   the same checksums as the PC's.
+- Without AmigaOS, from the A500 on: disks that start by themselves, with copper, blitter and sound, see [`bare`](bare/README.md).
 - Rules and software renderer of a real game, unchanged: `examples/traffic` and `examples/city`; both with Bevy's
   entities in one program, cars driving through the drawn city: `examples/town`.
 

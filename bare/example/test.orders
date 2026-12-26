@@ -1,0 +1,27 @@
+# What the test does with the game; the orders stand in ../test/look.h, the words in game/src/lib.rs (TOLD).
+told 8 1 3000
+run 100
+picture 1-running 20
+# A click in the picture throws a ball, one in the panel does nothing.
+word 9 0
+move -60 -60
+left
+told 9 1 50
+move 0 150
+left
+word 9 1
+picture 2-clicked 20
+# The camera has gone to the right end and comes back.
+told 11 320 1000
+picture 3-right 20
+# Held, everything stands still.
+key 40
+told 10 1 50
+run 10
+picture 4-held 20
+run 50
+picture 5-still-held 20
+key 40
+told 10 0 50
+told 11 0 1000
+picture 6-left 20

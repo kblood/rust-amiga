@@ -1,0 +1,66 @@
+# The Amiga without its operating system (bare/): the tests that a PC can do, then the example as machine code, on a disk, and played in
+# an emulator as an A500 and as an A1200. No ROM and no program is published.
+name: Bare Amiga
+
+on:
+  push:
+    paths: ["bare/**", "ir2c/**", ".github/workflows/bare.yml"]
+  pull_request:
+    paths: ["bare/**", "ir2c/**", ".github/workflows/bare.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST: "1.99.0"
+  NIGHTLY: nightly-2026-12-22
+  # GCC for the 68000 and an emulator with the free ROMs of AROS. They are only used here, never passed on.
+  GCC: https://github.com/BartmanAbyss/vscode-amiga-debug/releases/download/1.8.2/amiga-debug-1.8.2.vsix
+  GCC_SHA256: c1e2b11175a5c5036d47eef095a21a616fbeb9f1a681364519c7910583d7ee3e
+  VAMIGA: https://github.com/dirkwhoffmann/vAmiga
+  VAMIGA_COMMIT: 6691bdd8687f3762bad7cab25feca662964dfb01
+
+jobs:
+  bare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install $RUST --profile minimal && rustup default $RUST
+      - run: cargo test --locked --manifest-path bare/Cargo.toml
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: tools
+        with:
+          path: /home/runner/tools
+          key: bare-${{ env.GCC_SHA256 }}-${{ env.VAMIGA_COMMIT }}-${{ hashFiles('bare/test/look.*', 'bare/test/CMakeLists.txt') }}
+      - name: Fetch GCC, make the emulator
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tools/roms ~/vamiga /tmp/gcc
+          curl -sSfL -o /tmp/gcc.zip "$GCC" && echo "$GCC_SHA256  /tmp/gcc.zip" | sha256sum -c
+          unzip -q /tmp/gcc.zip 'extension/bin/linux/opt/*' -d /tmp/gcc && mv /tmp/gcc/extension/bin/linux/opt ~/tools/gcc
+          chmod -R u+x ~/tools/gcc/bin ~/tools/gcc/libexec
+          cd ~/vamiga && git init -q && git fetch -q --depth 1 "$VAMIGA" "$VAMIGA_COMMIT" && git checkout -q FETCH_HEAD
+          for part in rom ext; do
+            cp Resources/Assets.xcassets/Binary/aros-20260820-$part.dataset/*.bin ~/tools/roms/aros-20260820-$part.bin
+          done
+          cmake -S "$GITHUB_WORKSPACE/bare/test" -B /tmp/look -DVAMIGA="$HOME/vamiga" && cmake --build /tmp/look --target look -j 4
+          cp /tmp/look/look ~/tools/
+      - run: rustup toolchain install $NIGHTLY --profile minimal -c rust-src -c llvm-tools
+      - name: The example, from Rust to a disk
+        run: |
+          cd bare/example && export AMIGA_GCC=~/tools/gcc/bin AMIGA_JOBS=4
+          python3 make.py code && python3 make.py check && python3 make.py disk
+      - name: Played on the A500 and the A1200
+        run: python3 bare/example/make.py test ~/tools/look ~/tools/roms
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: pictures, path: bare/example/target/pictures, if-no-files-found: ignore }

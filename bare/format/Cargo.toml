@@ -1,0 +1,10 @@
+[package]
+name = "amiga-bare-format"
+description = "What the PC writes and an Amiga without operating system reads: the disk, packed parts, letters, sounds and music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

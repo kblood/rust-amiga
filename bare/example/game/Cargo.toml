@@ -1,0 +1,22 @@
+[package]
+name = "example-game"
+description = "A wide picture that scrolls, balls that fly over it, a panel, the pointer, a sound and a tune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[features]
+# The A1200: 256 colours, wide fetches. Without it: the A500.
+aga = ["amiga-bare-screen/aga"]
+
+[dependencies]
+amiga-bare.workspace = true
+amiga-bare-format.workspace = true
+amiga-bare-screen.workspace = true
+amiga-bare-sound.workspace = true
+example-parts.workspace = true

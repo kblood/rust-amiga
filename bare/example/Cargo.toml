@@ -1,0 +1,26 @@
+# A small game without an operating system, to copy: `parts` says what lies on the disk, `pack` runs on the PC and makes it, `game`
+# runs on the Amiga. In a repository of its own the crates `amiga-bare*` come by
+# { git = "https://github.com/kblood/rust-amiga", rev = "<commit>" } in place of the paths.
+[workspace]
+members = ["game", "pack", "parts"]
+default-members = ["pack"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+amiga-bare = { path = "../machine" }
+amiga-bare-format = { path = "../format" }
+amiga-bare-pack = { path = "../pack" }
+amiga-bare-screen = { path = "../screen" }
+amiga-bare-sound = { path = "../sound" }
+example-parts = { path = "parts" }
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+debug = false

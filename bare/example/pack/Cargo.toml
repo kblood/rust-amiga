@@ -1,0 +1,12 @@
+[package]
+name = "example-pack"
+description = "Runs on the PC: draws the pictures, makes the sounds, and puts all on a disk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+amiga-bare-format.workspace = true
+amiga-bare-pack.workspace = true
+example-parts.workspace = true

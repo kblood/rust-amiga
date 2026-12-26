@@ -1,0 +1,27 @@
+# The Amiga without its operating system: a program that starts from the boot block of a disk and has the machine for itself, from an
+# A500 with Kickstart 1.3 on. A workspace of its own, beside the crates for programs that run under AmigaOS. See README.md.
+[workspace]
+members = ["format", "machine", "screen", "sound", "pack"]
+default-members = ["format", "sound", "pack"]
+# A game is a workspace of its own.
+exclude = ["example"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/kblood/rust-amiga"
+
+[workspace.dependencies]
+amiga-bare = { path = "machine" }
+amiga-bare-format = { path = "format" }
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+missing_safety_doc = "allow"
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+debug = false
