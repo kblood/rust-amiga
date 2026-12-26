@@ -27,13 +27,42 @@ const PAD: [(u32, PadButton); 11] = [
 ];
 
 #[derive(Default)]
-struct Amiga {
+pub struct Amiga {
     display: Option<Display>,
     /// Opened with the first tone.
     sound: Option<Sound>,
     no_sound: bool,
     palette: Vec<u8>,
     pad: u32,
+}
+
+impl Amiga {
+    pub fn doubled_rows(&mut self, rows: core::ops::Range<usize>) {
+        if let Some(display) = &mut self.display {
+            display.indexed_doubled_rows(rows);
+        }
+    }
+
+    pub fn measure_show(&mut self, picture: &Picture, clock: fn() -> u32) -> Option<display::IndexedTiming> {
+        self.present(picture, Some(clock))
+    }
+
+    fn present(&mut self, picture: &Picture, clock: Option<fn() -> u32>) -> Option<display::IndexedTiming> {
+        let display = self.display.as_mut()?;
+        if picture.new_palette || self.palette.is_empty() {
+            self.palette.clear();
+            self.palette.extend_from_slice(picture.palette.as_flattened());
+        }
+        if picture.wait {
+            display.wait_frame();
+        }
+        if let Some(clock) = clock {
+            display.measure_indexed(picture.pixels, &self.palette, clock)
+        } else {
+            display.show_indexed(picture.pixels, &self.palette);
+            None
+        }
+    }
 }
 
 impl Machine for Amiga {
@@ -79,15 +108,7 @@ impl Machine for Amiga {
     }
 
     fn show(&mut self, picture: &Picture) {
-        let Some(d) = &mut self.display else { return };
-        if picture.new_palette || self.palette.is_empty() {
-            self.palette.clear();
-            self.palette.extend_from_slice(picture.palette.as_flattened());
-        }
-        if picture.wait {
-            d.wait_frame();
-        }
-        d.show_indexed(picture.pixels, &self.palette);
+        self.present(picture, None);
     }
 
     fn tone(&mut self, voice: u8, tone: Option<Tone>) {

@@ -28,6 +28,15 @@ mod buffered;
 mod planar;
 use buffered::Buffered;
 
+/// Elapsed time in the units of the caller's wrapping counter.
+#[derive(Clone, Copy, Default)]
+pub struct IndexedTiming {
+    pub convert: u32,
+    pub write: u32,
+    pub safe: u32,
+    pub swap: u32,
+}
+
 /// Why there is no display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -517,6 +526,7 @@ impl Display {
         assert!(first + count <= self.height && picture.len() >= self.width * self.height, "picture too small");
         if let Some(buffered) = unsafe { &mut (*self.open).buffered } {
             buffered.wait();
+            buffered.invalidate();
         }
         if !self.palette.is_empty() {
             // Back to the colours for dithering; only a screen of 256 colours comes here.
@@ -548,6 +558,24 @@ impl Display {
     /// # Panics
     /// If there are fewer than `width() * height()` pixels or fewer than 768 bytes of palette.
     pub fn show_indexed(&mut self, picture: &[u8], palette: &[u8]) {
+        self.show_indexed_inner(picture, palette, None);
+    }
+
+    /// Marks rows whose pixels will arrive in identical horizontal pairs.
+    /// Clear the range before presenting any frame without those pairs.
+    pub fn indexed_doubled_rows(&mut self, rows: core::ops::Range<usize>) {
+        if let Some(buffered) = unsafe { &mut (*self.open).buffered } {
+            buffered.doubled_rows = rows;
+        }
+    }
+
+    /// Break down a buffered AGA presentation using a caller-supplied clock.
+    /// Profiling stages the planar words in Fast RAM to time conversion and writes separately.
+    pub fn measure_indexed(&mut self, picture: &[u8], palette: &[u8], clock: fn() -> u32) -> Option<IndexedTiming> {
+        self.show_indexed_inner(picture, palette, Some(clock))
+    }
+
+    fn show_indexed_inner(&mut self, picture: &[u8], palette: &[u8], clock: Option<fn() -> u32>) -> Option<IndexedTiming> {
         let (w, h) = (self.width, self.height);
         let (picture, palette) = (&picture[..w * h], &palette[..768]);
         let open = unsafe { &mut *self.open };
@@ -558,11 +586,12 @@ impl Display {
                 color_table(256, palette.chunks_exact(3).map(color))
             });
             if let Some(buffered) = &mut open.buffered {
-                if buffered.show(picture, w, colors.as_deref()) && colors.is_some() {
+                let (shown, timing) = buffered.show(picture, w, colors.as_deref(), clock);
+                if shown && colors.is_some() {
                     self.palette.clear();
                     self.palette.extend_from_slice(palette);
                 }
-                return;
+                return timing;
             }
             if let Some(colors) = &colors {
                 self.palette.clear();
@@ -571,7 +600,7 @@ impl Display {
             }
             let (left, top) = (self.left as i32, self.top as i32);
             unsafe { WriteChunkyPixels(self.raster(), left, top, left + w as i32 - 1, top + h as i32 - 1, picture.as_ptr(), w as i32) }
-            return;
+            return None;
         }
         let colors: [u32; 256] =
             core::array::from_fn(|i| (palette[i * 3] as u32) << 16 | (palette[i * 3 + 1] as u32) << 8 | palette[i * 3 + 2] as u32);
@@ -580,6 +609,7 @@ impl Display {
         all.extend(picture.iter().map(|p| colors[*p as usize]));
         self.show(&all);
         self.true_color = all;
+        None
     }
 
     /// Lets `draw` write straight into the memory of the graphics card, the fastest way there is:
