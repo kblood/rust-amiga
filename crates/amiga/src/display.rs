@@ -569,8 +569,16 @@ impl Display {
         }
     }
 
+    /// Marks rows that will arrive two by two the same, from the first of the range on. They are
+    /// converted once. Clear the range before presenting any frame without those pairs.
+    pub fn indexed_paired_rows(&mut self, rows: core::ops::Range<usize>) {
+        if let Some(buffered) = unsafe { &mut (*self.open).buffered } {
+            buffered.paired_rows = rows;
+        }
+    }
+
     /// Break down a buffered AGA presentation using a caller-supplied clock.
-    /// Profiling stages the planar words in Fast RAM to time conversion and writes separately.
+    /// Conversion and writing are one step, reported together as `convert`.
     pub fn measure_indexed(&mut self, picture: &[u8], palette: &[u8], clock: fn() -> u32) -> Option<IndexedTiming> {
         self.show_indexed_inner(picture, palette, Some(clock))
     }

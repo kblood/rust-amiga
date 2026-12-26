@@ -43,6 +43,12 @@ impl Amiga {
         }
     }
 
+    pub fn paired_rows(&mut self, rows: core::ops::Range<usize>) {
+        if let Some(display) = &mut self.display {
+            display.indexed_paired_rows(rows);
+        }
+    }
+
     pub fn measure_show(&mut self, picture: &Picture, clock: fn() -> u32) -> Option<display::IndexedTiming> {
         self.present(picture, Some(clock))
     }

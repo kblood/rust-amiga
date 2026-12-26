@@ -19,8 +19,11 @@ pub(super) struct Buffered {
     top: usize,
     shadows: [Vec<u8>; 2],
     valid: [bool; 2],
-    measured_planes: Vec<(usize, [u32; 8])>,
     pub(super) doubled_rows: core::ops::Range<usize>,
+    /// Rows from the start of this range on, taken two by two, show the same picture.
+    pub(super) paired_rows: core::ops::Range<usize>,
+    /// What `paired_rows` was when each bitmap was last written.
+    paired_before: [core::ops::Range<usize>; 2],
 }
 
 impl Buffered {
@@ -57,8 +60,9 @@ impl Buffered {
             top,
             shadows,
             valid: [false; 2],
-            measured_planes: Vec::new(),
             doubled_rows: 0..0,
+            paired_rows: 0..0,
+            paired_before: [0..0, 0..0],
         };
         if this.safe.is_null() || this.displayed.is_null() {
             return None;
@@ -87,27 +91,33 @@ impl Buffered {
             let first = self.top * stride + self.left / 8;
             let valid = self.valid[self.back];
             let shadow = &mut self.shadows[self.back];
-            let convert = |y, group: &[u8; 32]| {
-                if self.doubled_rows.contains(&y) { planar::doubled_planes(group) } else { planar::planes(group) }
-            };
-            let mut timing = if let (Some(now), Some(start)) = (clock, start) {
-                self.measured_planes.clear();
-                let before = now();
-                planar::changed(pixels, shadow, width, valid, |x, y, group| {
-                    self.measured_planes.push((first + y * stride + x * 4, convert(y, group)));
-                });
-                let after = now();
-                for &(offset, bits) in &self.measured_planes {
-                    write(planes, offset, bits);
+            let before = clock.map(|now| now());
+            // Pairs that were not pairs before may still differ in the second row.
+            let repaired = self.paired_before[self.back] != self.paired_rows;
+            self.paired_before[self.back] = self.paired_rows.clone();
+            let mut y = 0;
+            while y * width < pixels.len() {
+                // The second row of a pair is written together with the first.
+                let paired = self.paired_rows.contains(&y)
+                    && self.paired_rows.contains(&(y + 1))
+                    && (y - self.paired_rows.start).is_multiple_of(2);
+                let row = y * width..(y + 1) * width;
+                let rows = planar::Rows {
+                    planes: planes.map(|plane| plane.add(first + y * stride)),
+                    twin: if paired { stride } else { 0 },
+                };
+                // A pair whose second row holds something else, from before it was one, is written anew.
+                let stale = paired && repaired && shadow[row.clone()] != shadow[row.end..row.end + width];
+                planar::line(&pixels[row.clone()], &mut shadow[row.clone()], &rows, self.doubled_rows.contains(&y), !valid || stale);
+                if paired {
+                    shadow.copy_within(row.clone(), row.end);
                 }
-                Some(IndexedTiming {
-                    convert: after.wrapping_sub(before), write: now().wrapping_sub(after),
-                    safe: before.wrapping_sub(start), swap: 0,
-                })
+                y += if paired { 2 } else { 1 };
+            }
+            // Conversion and the writes to Chip RAM go together.
+            let mut timing = if let (Some(now), Some(start), Some(before)) = (clock, start, before) {
+                Some(IndexedTiming { convert: now().wrapping_sub(before), write: 0, safe: before.wrapping_sub(start), swap: 0 })
             } else {
-                planar::changed(pixels, shadow, width, valid, |x, y, group| {
-                    write(planes, first + y * stride + x * 4, convert(y, group));
-                });
                 None
             };
             // These bits already belong to this bitmap even if its swap must be retried.
@@ -146,13 +156,6 @@ impl Buffered {
 
     pub(super) fn invalidate(&mut self) {
         self.valid = [false; 2];
-    }
-}
-
-#[inline]
-unsafe fn write(planes: [*mut u8; 8], offset: usize, bits: [u32; 8]) {
-    for (plane, bits) in planes.into_iter().zip(bits) {
-        plane.add(offset).cast::<u32>().write_volatile(bits.to_be());
     }
 }
 
