@@ -1,6 +1,6 @@
 //! Everything on the disk is made here, so that the example needs no files:
 //!
-//!     example-pack <folder of the A500's program> <folder of the A1200's> <disk.adf>
+//!     example-pack <folder of the A500's program> <folder of the A1200's> <disk.adf or image.hdf>
 //!
 //! The folders are those that `build.Game.program` fills.
 
@@ -9,7 +9,7 @@ use amiga_bare_format::{
     letters::ROWS,
     sound::{CLOCK, Note},
 };
-use amiga_bare_pack::{Made, Res, adf, elf, notes, of, planar, samples};
+use amiga_bare_pack::{Made, Res, adf, elf, hdf, notes, of, planar, samples};
 use example_parts::{BALL, DARK, FLOOR, GOLD, HIGH, Kind, LAMPS, PALE, POINTER, WIDE};
 use std::{env, f64::consts::TAU, fs, path::Path};
 
@@ -269,13 +269,21 @@ fn parts() -> Vec<Made<Kind>> {
 
 fn main() -> Res<()> {
     const { assert!(FLOOR < HIGH) }
-    let [a500, aga, out] = env::args().skip(1).collect::<Vec<_>>().try_into().map_err(|_| "example-pack <a500> <aga> <disk.adf>")?;
+    let [a500, aga, out] = env::args().skip(1).collect::<Vec<_>>().try_into().map_err(|_| "example-pack <a500> <aga> <disk.adf or image.hdf>")?;
     let parts = parts();
     let side = |machine, folder: &str| -> Res<adf::Side<Kind>> {
         let program = elf::program(&fs::read(Path::new(folder).join("game.elf"))?)?;
         Ok(adf::Side { machine, program, parts: of(&parts, machine) })
     };
-    let boot = elf::section(&fs::read(Path::new(&a500).join("boot.o"))?, ".text")?.1;
-    fs::write(out, adf::disk(&boot, &[side(Machine::A500, &a500)?, side(Machine::Aga, &aga)?])?)?;
+    let first = |file| -> Res<Vec<u8>> { Ok(elf::section(&fs::read(Path::new(&a500).join(file))?, ".text")?.1) };
+    let sides = vec![side(Machine::A500, &a500)?, side(Machine::Aga, &aga)?];
+    let made = if out.ends_with(".hdf") {
+        // Every part lies on the only disk.
+        let lies: Vec<_> = sides.iter().map(|s| vec![vec![0]; s.parts.len()]).collect();
+        hdf::game("example", &first("launch.o")?, sides, &lies, 1)?
+    } else {
+        adf::disk(&first("boot.o")?, &sides)?
+    };
+    fs::write(out, made)?;
     Ok(())
 }

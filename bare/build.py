@@ -154,12 +154,13 @@ class Game:
         out.write_text(f"| Made by make.py from sources with this stamp: {self.stamp()}\n" + "\n".join(lines) + "\n", newline="\n")
 
     def program(self, program):
-        """The folder with game.elf and boot.o, as `amiga_bare_pack::elf` reads them."""
+        """The folder with game.elf, boot.o and launch.o, as `amiga_bare_pack::elf` reads them."""
         machine, _ = self.programs[program]
         work = self.target / "disks" / program
         work.mkdir(parents=True, exist_ok=True)
-        for name, file in [("boot", HERE / "start/boot.s"), ("start", HERE / "start/start.s"), ("game", self.home / f"made/{program}.s")]:
-            # The boot block must do for every processor.
+        for name, file in [("boot", HERE / "start/boot.s"), ("launch", HERE / "start/launch.s"),
+                           ("start", HERE / "start/start.s"), ("game", self.home / f"made/{program}.s")]:
+            # The boot block and the launcher must do for every processor.
             run(gcc("as"), "-m68000" if name != "game" else MACHINES[machine][0], file, "-o", work / f"{name}.o")
         run(gcc("ld"), "-T", HERE / "start/program.ld", "--emit-relocs", "--gc-sections", "-Map",
             work / "map.txt", work / "start.o", work / "game.o", "-o", work / "game.elf")

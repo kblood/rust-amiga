@@ -11,7 +11,7 @@ that run under AmigaOS (`../crates/amiga`) have nothing to do with this and are 
 | `sound` | `amiga-bare-sound` | sounds and music on the four channels |
 | `format` | `amiga-bare-format` | what the PC writes and the Amiga reads: disk, LZ4, pictures, letters, sounds |
 | `pack` | `amiga-bare-pack` | runs on the PC: boot disks (ADF), hard disk images (HDF), pictures to bitplanes, recordings to samples, notes to music |
-| `start` | | the boot block, the start of the program, and how it is linked |
+| `start` | | the boot block, the launcher for a hard disk, the start of the program, and how it is linked |
 | `build.py` | | Rust to assembler to a program, for the `make.py` of a game |
 | `test` | | plays a disk in the emulator vAmiga without a window: mouse, keys, pictures, words the program tells |
 | `example` | | a small game with all of it, to copy |
@@ -22,7 +22,7 @@ A picture of two screens' width that scrolls, balls that fly over it, a panel, a
 
     cd example
     python make.py code         # Rust to assembler, for both machines
-    python make.py disk         # target/example.adf
+    python make.py disk         # target/example.adf and target/example.hdf
 
 For that you need Python 3, Rust, and what `cargo amiga setup` fetches (see the [README above](../README.md)); without it, name the
 tools in the environment as the head of `build.py` says. The disk starts in every emulator, and on a real Amiga from a real disk or a
@@ -58,8 +58,24 @@ What to know:
 - Everything that the custom chips read lies in `machine.chip`. Only between `blit::own` and `blit::give` the blitter is ours, and
   meanwhile nobody may read from the disk.
 - Whole numbers only: floats are calculated in software, on a processor of 7 MHz.
-- Features of `amiga-bare`: `hdf` reads the disks from an image on the hard disk, `two` uses a second drive.
+- Features of `amiga-bare`: `hdf` for a program that starts from a hard disk, see below; `two` uses a second drive.
 - The program never gives the machine back.
+
+## From a hard disk
+
+The boot block of a floppy starts the game before AmigaDOS is there. A program built with the feature `hdf` is an ordinary program of
+AmigaDOS instead, and its disks are files beside it:
+
+| file | |
+|---|---|
+| `example` | small; finds out which machine it is and loads one of the next two |
+| `example.a500`, `example.aga` | the game, one for each machine |
+| `example-1.adf` to `-8.adf` | the game's disks, without programs; all of them are open at once, so nobody is asked to change a disk |
+| `s/startup-sequence` | starts `example` |
+
+`amiga_bare_pack::hdf::game` puts them on an image of a hard disk that starts by itself. The files may as well be copied into a folder of
+another hard disk; the current folder must then be that one. Saved games are written into `example-1.adf`. The program still takes the
+whole machine and never gives it back.
 
 Tested in vAmiga with the free AROS ROMs. The first game made with this code, an adventure, also started from Kickstart 1.3 and 3.1
 on a MiSTer; nobody has seen it, or the example, on a real Amiga yet.

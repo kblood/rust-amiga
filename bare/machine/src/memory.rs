@@ -5,7 +5,8 @@ use core::mem::MaybeUninit;
 
 /// What the system keeps for itself: trackdisk.device has its buffers already.
 const LEFT_CHIP: u32 = 12 * 1024;
-const LEFT_OTHER: u32 = 4 * 1024;
+/// More if a file system still has to work for us.
+const LEFT_OTHER: u32 = if cfg!(feature = "hdf") { 24 } else { 4 } * 1024;
 
 pub struct Pool {
     from: *mut u8,

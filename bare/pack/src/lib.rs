@@ -1,9 +1,10 @@
 //! Runs on the PC: what [`amiga_bare_format`] describes, written. Programs and parts to boot disks ([`adf`]) and hard disk images
-//! ([`ofs`], [`hdf`]), recordings to samples ([`samples`]), and notes to music ([`notes`]).
+//! ([`ofs`], [`hdf`], [`hunk`]), recordings to samples ([`samples`]), and notes to music ([`notes`]).
 
 pub mod adf;
 pub mod elf;
 pub mod hdf;
+pub mod hunk;
 pub mod notes;
 pub mod ofs;
 pub mod samples;

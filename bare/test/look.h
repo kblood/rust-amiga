@@ -2,7 +2,7 @@
 // game makes a program of its own of it: a class on top of `Look` that knows its orders, and a `main` that calls `look`; look.cpp
 // is one without orders of its own. It is linked with the emulator vAmiga (MPL-2.0) only for tests and is never shipped.
 //
-//   look <a500|aga> <rom> <extended rom> <fast memory in KB> <disk> <orders> <folder for the pictures> [hard disk image]
+//   look <a500|aga> <rom> <extended rom> <fast memory in KB> <disk or - for none> <orders> <folder for the pictures> [hard disk image]
 //   With a hard disk image the A1200 gets its IDE controller and the image as hard drive 0.
 //
 // Orders, one on a line, times in pictures (50 a second):
@@ -307,7 +307,7 @@ struct Look {
 
 template <class Game> int look(int n, char **a) {
     if (n != 8 && n != 9) {
-        std::cerr << "look <a500|aga> <rom> <extended rom> <fast KB> <disk> <orders> <folder> [hard disk image]" << std::endl;
+        std::cerr << "look <a500|aga> <rom> <extended rom> <fast KB> <disk or -> <orders> <folder> [hard disk image]" << std::endl;
         return 2;
     }
     try {
@@ -331,7 +331,7 @@ template <class Game> int look(int n, char **a) {
         v.mem.loadExt(std::filesystem::path(a[3]));
         v.warpOn(1);
         v.set(Opt::DRIVE_CONNECT, true, 1); // DF1, for the orders `in1` and `out1`
-        v.df0.insert(std::filesystem::path(a[5]), false);
+        if (std::string(a[5]) != "-") v.df0.insert(std::filesystem::path(a[5]), false);
         if (hdf) v.hd0.attach(std::filesystem::path(a[8]));
         v.powerOn();
 

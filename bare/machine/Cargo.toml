@@ -9,7 +9,7 @@ repository.workspace = true
 [lints]
 workspace = true
 
-# The hard disk image, see src/hdf.rs. Only programs that read it have it.
+# Started from a hard disk, with files in place of the disks: see src/hdf.rs. Such a program can not start from a floppy.
 [features]
 hdf = []
 # Two drives: the second disk is read from DF1.

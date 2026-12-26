@@ -41,9 +41,10 @@ def png(ppm):
 
 
 def look(program, machine, roms, disk, orders, out, rom=AROS, fast=None, hard=None):
-    """What the program returns, 0 when all is well, and what it said. The pictures are in `out` as PNG."""
+    """What the program returns, 0 when all is well, and what it said. The pictures are in `out` as PNG. `disk`: None for an empty drive;
+    `hard`: the image of a hard disk."""
     out.mkdir(parents=True, exist_ok=True)
-    command = [program, machine, roms / f"{rom}-rom.bin", roms / f"{rom}-ext.bin", str(MORE[machine] if fast is None else fast), disk, orders, out]
+    command = [program, machine, roms / f"{rom}-rom.bin", roms / f"{rom}-ext.bin", str(MORE[machine] if fast is None else fast), disk or "-", orders, out]
     try:
         done = subprocess.run(command + ([hard] if hard else []), timeout=900, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         code, said = done.returncode, done.stdout

@@ -1,5 +1,5 @@
-//! The hard disk image of a game: a rigid disk block and one partition that holds the one-disk image of the game, so the
-//! game finds a sector at the same place as on the disk. Runs on the PC.
+//! The hard disk image of a game: a rigid disk block and one partition from which an Amiga starts. The game's disks are files in it,
+//! and its programs are programs of AmigaDOS, see [`game`]. Runs on the PC.
 //!
 //! Layout, as the Linux kernel reads it (`include/uapi/linux/affs_hardblocks.h` and `block/partitions/amiga.c`): block 0 is the
 //! "RDSK" block, block 1 the first "PART" block, the partition starts at cylinder 1. Every block of 512 bytes with a header
@@ -7,7 +7,8 @@
 //! The environment table: the kernel reads entries 3 (heads), 5 (blocks per track), 9 and 10 (first and last cylinder) and 16
 //! (the DOS type). The other entries are as HDToolbox writes them, which the kernel does not read; not checked here.
 
-use crate::Res;
+use crate::{Res, adf, elf::Program, hunk, ofs};
+use amiga_bare_format::{Machine, disk::Kind};
 
 /// Bytes in a block.
 pub const BLOCK: usize = 512;
@@ -20,7 +21,7 @@ const HEADER: usize = 256;
 /// The SCSI id of the drive, as the Amiga uses it.
 const HOST: u32 = 7;
 const NONE: u32 = 0xFFFF_FFFF;
-/// The DOS type of the partition: "DOS" and a 0, so the boot block runs.
+/// The DOS type of the partition: "DOS" and a 0, the first file system, which every Kickstart has.
 const DOS: u32 = u32::from_be_bytes(*b"DOS\0");
 
 /// What `read` finds in an image.
@@ -52,6 +53,31 @@ fn seal(b: &mut [u8]) {
 
 fn sums_to_zero(b: &[u8]) -> bool {
     (0..HEADER).step_by(4).fold(0u32, |s, at| s.wrapping_add(long(b, at))) == 0
+}
+
+/// A hard disk that starts the game by itself, without a floppy; copied into a folder of any other hard disk its files start there too.
+/// `name`: what the game is called to `amiga-bare` (`AMIGA_NAME`). `launch`: the code of `start/launch.s`. The rest as for
+/// [`adf::disks`], with programs built with the `hdf` feature.
+///
+/// The files: `<name>` finds out which machine it is and loads `<name>.a500` or `<name>.aga`, which reads `<name>-1.adf` and so on, the
+/// game's disks without programs. `s/startup-sequence` starts the first.
+pub fn game<K: Kind>(name: &str, launch: &[u8], mut sides: Vec<adf::Side<K>>, lies: &[Vec<Vec<usize>>], count: usize) -> Res<Vec<u8>> {
+    if count > 8 {
+        return Err(format!("{count} disks; a program for the hard disk opens 8").into());
+    }
+    let names = [Machine::A500, Machine::Aga].map(|m| (m, format!("{name}.{}", if m == Machine::A500 { "a500" } else { "aga" })));
+    let mut files = vec![(name.to_string(), hunk::launcher(launch, &names[0].1, &names[1].1)?)];
+    for (machine, file) in names {
+        let side = sides.iter_mut().find(|s| s.machine == machine).ok_or("a hard disk is for both machines")?;
+        files.push((file, hunk::file(&core::mem::replace(&mut side.program, Program { image: vec![], bss: 0, addresses: vec![] }))));
+    }
+    for (nr, disk) in (1..).zip(adf::disks(&[0; 2 * BLOCK], &sides, lies, count)?) {
+        files.push((format!("{name}-{nr}.adf"), disk));
+    }
+    files.push(("s/startup-sequence".into(), format!("{name}\n").into_bytes()));
+    let files: Vec<(&str, &[u8])> = files.iter().map(|f| (f.0.as_str(), f.1.as_slice())).collect();
+    let label = name.to_uppercase();
+    image(&ofs::volume(&label, &files)?, &label)
 }
 
 /// The image of a disk: the partition is the disk's bytes, padded to whole cylinders. `maker`: what the drive says of itself, 8
@@ -100,7 +126,7 @@ pub fn image(partition: &[u8], maker: &str) -> Res<Vec<u8>> {
     set(&mut pb, 20, 1);
     pb[36] = 3;
     pb[37..40].copy_from_slice(b"DH0");
-    let env = [16, 128, 0, 1, 1, CYLINDER as u32, 2, 0, 0, RESERVED as u32, cylinders as u32 - 1, 30, 0, 0x7FFF_FFFF, 0xFFFF_FFFE, 0, DOS];
+    let env = [16, 128, 0, 1, 1, CYLINDER as u32, 2, 0, 0, RESERVED as u32, cylinders as u32 - 1, 30, 0, 0x1_FE00, 0xFFFF_FFFE, 0, DOS];
     for (i, v) in env.iter().enumerate() {
         set(&mut pb, 128 + 4 * i, *v);
     }
@@ -144,12 +170,11 @@ pub fn read(img: &[u8]) -> Res<Info> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ofs;
 
     #[test]
     fn the_partition_holds_the_disk_as_a_file() {
         let disk: Vec<u8> = (0..1760 * BLOCK).map(|i| (i * 7 % 251) as u8).collect();
-        let vol = ofs::volume("GAME", "game.adf", &disk).unwrap();
+        let vol = ofs::volume("GAME", &[("game.adf", &disk)]).unwrap();
         let img = image(&vol, "GAME").unwrap();
         let info = read(&img).unwrap();
         assert_eq!(info.first, 32);
@@ -157,7 +182,7 @@ mod tests {
         assert_eq!(info.dos_type, DOS);
         assert_eq!(info.name, "DH0");
         assert_eq!(&img[32 * BLOCK..][..vol.len()], &vol[..]);
-        assert_eq!(ofs::file(&img[32 * BLOCK..], "game.adf").unwrap(), disk);
+        assert_eq!(ofs::files(&img[32 * BLOCK..]).unwrap()["game.adf"], disk);
     }
 
     #[test]

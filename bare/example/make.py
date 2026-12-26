@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Builds the example and tries it.
 
-    python make.py code [a500] [aga]        Rust to assembler, into made/
-    python make.py disk                     made/ to target/example.adf, one disk for both machines
-    python make.py test <look> <roms>       the disk in an emulator, see ../README.md; pictures in target/pictures
+    python make.py code [a500] [aga] [hdf-a500] [hdf-aga]   Rust to assembler, into made/
+    python make.py disk                     made/ to target/example.adf and target/example.hdf, each for both machines
+    python make.py test <look> <roms>       both in an emulator, see ../README.md; pictures in target/pictures
 
 What it needs for that stands at the head of ../build.py.
 """
@@ -19,13 +19,16 @@ sys.dont_write_bytecode = True
 from build import MACHINES, Game, run  # noqa: E402
 import emulate  # noqa: E402
 
-GAME = Game(HOME, "example-game", "example", {m: (m, ["aga"] if m == "aga" else []) for m in MACHINES})
-DISK = GAME.target / "example.adf"
+GAME = Game(HOME, "example-game", "example", {
+    way + m: (m, (["aga"] if m == "aga" else []) + (["hdf"] if way else [])) for way in ("", "hdf-") for m in MACHINES})
+# From a floppy and from a hard disk.
+DISKS = {"": GAME.target / "example.adf", "hdf-": GAME.target / "example.hdf"}
 
 
 def disk():
-    folders = [GAME.program(m) for m in MACHINES]
-    run("cargo", "run", "--release", "--locked", "-p", "example-pack", "--", *folders, DISK, cwd=HOME)
+    for way, out in DISKS.items():
+        folders = [GAME.program(way + m) for m in MACHINES]
+        run("cargo", "run", "--release", "--locked", "-p", "example-pack", "--", *folders, out, cwd=HOME)
 
 
 def test(look, roms):
@@ -33,9 +36,11 @@ def test(look, roms):
     with tempfile.TemporaryDirectory() as copies:
         for rom in Path(roms).glob("*.bin"):
             emulate.mended(rom, Path(copies))
-        for machine in MACHINES:
-            code, said = emulate.look(Path(look).resolve(), machine, Path(copies), DISK, HOME / "test.orders", GAME.target / "pictures" / machine)
-            print(f"== {machine}: {'good' if code == 0 else code}\n{said}")
+        for name, (machine, _) in GAME.programs.items():
+            disk, hard = (None, DISKS["hdf-"]) if name.startswith("hdf-") else (DISKS[""], None)
+            pictures = GAME.target / "pictures" / name
+            code, said = emulate.look(Path(look).resolve(), machine, Path(copies), disk, HOME / "test.orders", pictures, hard=hard)
+            print(f"== {name}: {'good' if code == 0 else code}\n{said}")
             bad += code != 0
     sys.exit(bad)
 

@@ -13,6 +13,8 @@ test = false
 [features]
 # The A1200: 256 colours, wide fetches. Without it: the A500.
 aga = ["amiga-bare-screen/aga"]
+# Started from a hard disk. Without it: from a floppy.
+hdf = ["amiga-bare/hdf"]
 
 [dependencies]
 amiga-bare.workspace = true

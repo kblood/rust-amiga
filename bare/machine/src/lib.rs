@@ -1,5 +1,5 @@
 //! The Amiga itself: Kickstart from 1.3 on, memory, disk, mouse, keys and the custom chips. Needs no Workbench; dos.library only
-//! for the hard disk image of the `hdf` build. Only calls of version 33 and 34; the program never gives the machine back.
+//! in the `hdf` build, which is started from a hard disk. Only calls of version 33 and 34; the program never gives the machine back.
 //!
 //! The program has a function `amiga_main`, which `start/start.s` calls with what [`start`] wants:
 //!
@@ -15,9 +15,12 @@
 use core::ffi::CStr;
 
 pub mod chips;
+#[cfg(not(feature = "hdf"))]
 pub mod disk;
 #[cfg(feature = "hdf")]
-pub mod hdf;
+#[path = "hdf.rs"]
+pub mod disk;
+mod fault;
 pub mod input;
 pub mod memory;
 pub mod os;
@@ -50,8 +53,11 @@ const fn ended(bytes: &'static [u8]) -> &'static CStr {
     }
 }
 pub(crate) const NAME: &CStr = ended(&text::<{ GAME.len() + 1 }>([GAME, "", ""]));
+/// The file of the game's first disk in the folder it was started from, and where in it the number stands.
 #[cfg(feature = "hdf")]
-pub(crate) const IMAGE: &CStr = ended(&text::<{ GAME.len() + 9 }>(["DH0:", GAME, ".adf"]));
+pub(crate) const IMAGE: [u8; GAME.len() + 7] = text([GAME, "-1.adf", ""]);
+#[cfg(feature = "hdf")]
+pub(crate) const IMAGE_NR: usize = GAME.len() + 1;
 
 /// What the parts of the game get at the start.
 pub struct Machine {
@@ -62,18 +68,17 @@ pub struct Machine {
     pub disk: disk::Disk,
 }
 
-/// Takes the machine over. `request`: what the boot block got from the system, for the disk device.
+/// Takes the machine over. `request`: what the boot block got from the system, for the disk device; the `hdf` build has none and does not look at it.
 ///
 /// # Safety
 /// Once, at the very start.
 pub unsafe fn start(request: *mut os::Request) -> Machine {
     unsafe {
         os::open_graphics();
-        #[cfg(feature = "hdf")]
-        os::open_dos();
+        let disk = disk::Disk::new(request);
         let (chip, other) = memory::take_all();
         time::start();
         input::start();
-        Machine { disk: disk::Disk::new(request), chip, other }
+        Machine { disk, chip, other }
     }
 }

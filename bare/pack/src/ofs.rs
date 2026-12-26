@@ -1,4 +1,4 @@
-//! An Amiga file system volume (OFS, `DOS\0`) holding one file: the one-disk image of the game. Runs on the PC.
+//! An Amiga file system volume (OFS, `DOS\0`) with files, and folders in its root. Runs on the PC.
 //!
 //! Layout as the Linux kernel reads it (`fs/affs/amigaffs.h`, `fs/affs/affs.h`, `fs/affs/file.c`, `fs/affs/namei.c`,
 //! `fs/affs/bitmap.c`, fetched and read): the root block in the middle of the volume, a bitmap block (bit set = free, from block
@@ -6,9 +6,10 @@
 //! each, and data blocks of 488 bytes with a 24-byte header. Every block but the bitmap has its checksum at byte 20 (the bitmap's
 //! at byte 0): the longs of the block sum to zero.
 //! The data block's sequence number is 1-based, as the AmigaOS developer documentation says; the Linux code is not clear on it.
-//! Not checked against AmigaDOS itself.
+//! Checked by AROS, which starts a game from such a volume; not by AmigaDOS itself.
 
 use crate::Res;
+use std::collections::BTreeMap;
 
 const BLOCK: usize = 512;
 /// The first two blocks are the boot block, which the volume leaves empty.
@@ -25,6 +26,8 @@ const T_HEADER: u32 = 2;
 const T_LIST: u32 = 16;
 const T_DATA: u32 = 8;
 const ST_ROOT: u32 = 1;
+/// A folder in the root.
+const ST_FOLDER: u32 = 2;
 const ST_FILE: u32 = (-3i32) as u32;
 const NONE: u32 = 0xFFFF_FFFF;
 
@@ -62,77 +65,140 @@ fn bcpl(b: &mut [u8], at: usize, text: &str) {
     b[at + 1..at + 1 + text.len()].copy_from_slice(text);
 }
 
-/// The volume of `data` as the file `file`, in a volume called `label`. The volume has a whole number of 32-block cylinders.
-pub fn volume(label: &str, file: &str, data: &[u8]) -> Res<Vec<u8>> {
-    let d = data.len().div_ceil(DATA);
-    let lists = if d <= SLOTS { 0 } else { (d - SLOTS).div_ceil(SLOTS) };
-    // Blocks: two boot blocks, the root, the bitmap blocks, the file header, the extension blocks and the data.
+/// One block after the other, except the root's.
+struct Blocks {
+    next: u32,
+    root: u32,
+}
+impl Blocks {
+    fn take(&mut self, count: usize) -> Vec<u32> {
+        let mut out = vec![];
+        while out.len() < count {
+            if self.next != self.root {
+                out.push(self.next);
+            }
+            self.next += 1;
+        }
+        out
+    }
+}
+
+/// How many extension blocks a file of `d` data blocks needs.
+fn lists(d: usize) -> usize {
+    d.saturating_sub(SLOTS).div_ceil(SLOTS)
+}
+
+/// Puts the header `new`, which is called `name`, into the folder (or root) at `folder`: into the table there, or at the end of the row of
+/// those that have the same place in it.
+fn enter(img: &mut [u8], folder: u32, name: &str, new: u32) -> Res<()> {
+    let (mut at, mut field) = (folder as usize * BLOCK, 24 + 4 * hash(name));
+    loop {
+        let next = long(&img[at..], field) as usize;
+        if next == 0 {
+            break;
+        }
+        (at, field) = (next * BLOCK, 496);
+        if text(&img[at..at + BLOCK], 432).eq_ignore_ascii_case(name) {
+            return Err(format!("`{name}` is there twice").into());
+        }
+    }
+    let b = &mut img[at..at + BLOCK];
+    w(b, field, new);
+    seal(b, 20);
+    Ok(())
+}
+
+/// A volume called `label` with these files: a name, or `folder/name`. It has a whole number of 32-block cylinders.
+pub fn volume(label: &str, files: &[(&str, &[u8])]) -> Res<Vec<u8>> {
+    let mut folders: Vec<&str> = files.iter().filter_map(|f| f.0.split_once('/')).map(|f| f.0).collect();
+    folders.sort();
+    folders.dedup();
+    for name in files.iter().flat_map(|f| f.0.splitn(2, '/')).chain([label]) {
+        if name.is_empty() || name.len() > 30 || !name.is_ascii() || name.contains([':', '/']) {
+            return Err(format!("`{name}` cannot be a name on an Amiga disk").into());
+        }
+    }
+    // Two boot blocks, the root, the bitmap blocks, the headers, the extension blocks and the data.
+    let need: usize = files.iter().map(|f| f.1.len().div_ceil(DATA)).map(|d| 1 + lists(d) + d).sum::<usize>() + folders.len();
     let mut blocks: usize = 32;
     let bitmaps = loop {
         let bm = (blocks - RESERVED as usize).div_ceil(BITS);
-        let need = RESERVED as usize + 1 + bm + 1 + lists + d;
-        let next = need.next_multiple_of(32);
-        if next == blocks {
+        let next = (RESERVED as usize + 1 + bm + need).next_multiple_of(32);
+        if next <= blocks {
             break bm;
         }
         blocks = next;
     };
     if bitmaps > BITMAPS {
-        return Err("the file is too big for one bitmap root".into());
+        return Err("the files are too big for one bitmap root".into());
     }
     let root = (blocks / 2) as u32;
-    let mut used = vec![false; blocks];
-    used[root as usize] = true;
-    let mut next = RESERVED;
-    let mut take = |used: &mut Vec<bool>| {
-        if next == root {
-            next += 1;
-        }
-        let b = next;
-        next += 1;
-        used[b as usize] = true;
-        b
-    };
-    let bitmap_blocks: Vec<u32> = (0..bitmaps).map(|_| take(&mut used)).collect();
-    let header = take(&mut used);
-    let list_blocks: Vec<u32> = (0..lists).map(|_| take(&mut used)).collect();
-    let data_blocks: Vec<u32> = (0..d).map(|_| take(&mut used)).collect();
-
+    let mut free = Blocks { next: RESERVED, root };
+    let bitmap_blocks = free.take(bitmaps);
     let mut img = vec![0u8; blocks * BLOCK];
+    // So a file system knows the volume; there is nothing to boot by itself.
+    img[..4].copy_from_slice(b"DOS\0");
     let at = |b: u32| b as usize * BLOCK;
-
-    for (i, &blk) in data_blocks.iter().enumerate() {
-        let chunk = &data[i * DATA..((i + 1) * DATA).min(data.len())];
-        let b = &mut img[at(blk)..][..BLOCK];
-        w(b, 0, T_DATA);
-        w(b, 4, header);
-        w(b, 8, i as u32 + 1);
-        w(b, 12, chunk.len() as u32);
-        w(b, 16, data_blocks.get(i + 1).copied().unwrap_or(0));
-        b[24..24 + chunk.len()].copy_from_slice(chunk);
+    {
+        let b = &mut img[at(root)..][..BLOCK];
+        w(b, 0, T_HEADER);
+        w(b, 12, SLOTS as u32);
+        w(b, 312, NONE);
+        for (k, &blk) in bitmap_blocks.iter().enumerate() {
+            w(b, 316 + 4 * k, blk);
+        }
+        bcpl(b, 432, label);
+        w(b, 508, ST_ROOT);
         seal(b, 20);
     }
-
+    let homes = free.take(folders.len());
+    for (name, &home) in folders.iter().zip(&homes) {
+        let b = &mut img[at(home)..][..BLOCK];
+        w(b, 0, T_HEADER);
+        w(b, 4, home);
+        bcpl(b, 432, name);
+        w(b, 500, root);
+        w(b, 508, ST_FOLDER);
+        seal(b, 20);
+        enter(&mut img, root, name, home)?;
+    }
     // The table holds the blocks of this block's part of the file, from the end: entry `k` is at 24 + 4 * (71 - k).
     let table = |b: &mut [u8], part: &[u32]| {
         for (k, &blk) in part.iter().enumerate() {
             w(b, 24 + 4 * (SLOTS - 1 - k), blk);
         }
     };
-    for (j, &blk) in list_blocks.iter().enumerate() {
-        let part = &data_blocks[(j + 1) * SLOTS..((j + 2) * SLOTS).min(d)];
-        let b = &mut img[at(blk)..][..BLOCK];
-        w(b, 0, T_LIST);
-        w(b, 4, blk);
-        w(b, 8, part.len() as u32);
-        table(b, part);
-        w(b, 496, 0);
-        w(b, 500, header);
-        w(b, 504, list_blocks.get(j + 1).copied().unwrap_or(0));
-        w(b, 508, ST_FILE);
-        seal(b, 20);
-    }
-    {
+    for (path, data) in files {
+        let (home, name) = match path.split_once('/') {
+            Some((folder, name)) => (homes[folders.iter().position(|f| *f == folder).unwrap_or(0)], name),
+            None => (root, *path),
+        };
+        let d = data.len().div_ceil(DATA);
+        let header = free.take(1)[0];
+        let (list_blocks, data_blocks) = (free.take(lists(d)), free.take(d));
+        for (i, &blk) in data_blocks.iter().enumerate() {
+            let chunk = &data[i * DATA..((i + 1) * DATA).min(data.len())];
+            let b = &mut img[at(blk)..][..BLOCK];
+            w(b, 0, T_DATA);
+            w(b, 4, header);
+            w(b, 8, i as u32 + 1);
+            w(b, 12, chunk.len() as u32);
+            w(b, 16, data_blocks.get(i + 1).copied().unwrap_or(0));
+            b[24..24 + chunk.len()].copy_from_slice(chunk);
+            seal(b, 20);
+        }
+        for (j, &blk) in list_blocks.iter().enumerate() {
+            let part = &data_blocks[(j + 1) * SLOTS..((j + 2) * SLOTS).min(d)];
+            let b = &mut img[at(blk)..][..BLOCK];
+            w(b, 0, T_LIST);
+            w(b, 4, blk);
+            w(b, 8, part.len() as u32);
+            table(b, part);
+            w(b, 500, header);
+            w(b, 504, list_blocks.get(j + 1).copied().unwrap_or(0));
+            w(b, 508, ST_FILE);
+            seal(b, 20);
+        }
         let first = &data_blocks[..d.min(SLOTS)];
         let b = &mut img[at(header)..][..BLOCK];
         w(b, 0, T_HEADER);
@@ -140,34 +206,19 @@ pub fn volume(label: &str, file: &str, data: &[u8]) -> Res<Vec<u8>> {
         w(b, 8, first.len() as u32);
         w(b, 16, data_blocks.first().copied().unwrap_or(0));
         table(b, first);
-        w(b, 320, 0);
         w(b, 324, data.len() as u32);
-        bcpl(b, 432, file);
-        w(b, 496, 0);
-        w(b, 500, root);
+        bcpl(b, 432, name);
+        w(b, 500, home);
         w(b, 504, list_blocks.first().copied().unwrap_or(0));
         w(b, 508, ST_FILE);
         seal(b, 20);
-    }
-    {
-        let b = &mut img[at(root)..][..BLOCK];
-        w(b, 0, T_HEADER);
-        w(b, 12, SLOTS as u32);
-        w(b, 24 + 4 * hash(file), header);
-        w(b, 312, NONE);
-        for (k, &blk) in bitmap_blocks.iter().enumerate() {
-            w(b, 316 + 4 * k, blk);
-        }
-        w(b, 416, 0);
-        bcpl(b, 432, label);
-        w(b, 508, ST_ROOT);
-        seal(b, 20);
+        enter(&mut img, home, name, header)?;
     }
     for (k, &blk) in bitmap_blocks.iter().enumerate() {
         let b = &mut img[at(blk)..][..BLOCK];
         for i in 0..BITS {
             let block = RESERVED as usize + k * BITS + i;
-            if block < blocks && !used[block] {
+            if block < blocks && block as u32 >= free.next && block as u32 != root {
                 let idx = 4 * (1 + i / 32);
                 let v = long(b, idx) | (1 << (i % 32));
                 w(b, idx, v);
@@ -178,8 +229,8 @@ pub fn volume(label: &str, file: &str, data: &[u8]) -> Res<Vec<u8>> {
     Ok(img)
 }
 
-/// Reads the file `name` of a volume made by `volume`, checks every block it reaches and the bitmap, and returns its bytes.
-pub fn file(vol: &[u8], name: &str) -> Res<Vec<u8>> {
+/// Reads all files of a volume made by `volume`, by their paths, and checks every block it reaches and the bitmap.
+pub fn files(vol: &[u8]) -> Res<BTreeMap<String, Vec<u8>>> {
     if vol.is_empty() || vol.len() % BLOCK != 0 {
         return Err("a volume is a whole number of blocks".into());
     }
@@ -191,63 +242,43 @@ pub fn file(vol: &[u8], name: &str) -> Res<Vec<u8>> {
     }
     let mut used = vec![false; blocks];
     used[root] = true;
-    for b in 0..RESERVED as usize {
-        used[b] = true;
-    }
+    used[..RESERVED as usize].fill(true);
     let mut bitmaps = vec![];
     for k in 0..BITMAPS {
         let blk = long(rb, 316 + 4 * k) as usize;
         if blk == 0 {
             break;
         }
-        if blk >= blocks {
-            return Err("a bitmap pointer is past the end".into());
-        }
+        block(vol, blk)?;
         bitmaps.push(blk);
         used[blk] = true;
     }
-    let header = long(rb, 24 + 4 * hash(name)) as usize;
-    if header == 0 {
-        return Err(format!("no file {name} in the root").into());
-    }
-    let hb = block(vol, header)?;
-    if long(hb, 0) != T_HEADER || long(hb, 508) != ST_FILE || !sums_to_zero(hb) {
-        return Err(format!("the header of {name} is wrong").into());
-    }
-    if text(hb, 432) != name {
-        return Err(format!("the header at {header} names {:?}", text(hb, 432)).into());
-    }
-    used[header] = true;
-    let size = long(hb, 324) as usize;
-    let mut data = vec![];
-    let mut part = hb;
-    let mut index = 0usize;
-    loop {
-        let count = long(part, 8) as usize;
-        for k in 0..count {
-            let blk = long(part, 24 + 4 * (SLOTS - 1 - k)) as usize;
-            let db = block(vol, blk)?;
-            if long(db, 0) != T_DATA || long(db, 4) as usize != header || long(db, 8) as usize != index + 1 || !sums_to_zero(db) {
-                return Err(format!("data block {blk} of {name} is wrong").into());
+    let mut out = BTreeMap::new();
+    let mut todo = vec![(root, String::new())];
+    while let Some((folder, path)) = todo.pop() {
+        for slot in 0..SLOTS {
+            let mut at = long(block(vol, folder)?, 24 + 4 * slot) as usize;
+            while at != 0 {
+                let hb = block(vol, at)?;
+                let name = format!("{path}{}", text(hb, 432));
+                if long(hb, 0) != T_HEADER || long(hb, 4) as usize != at || long(hb, 500) as usize != folder || !sums_to_zero(hb) {
+                    return Err(format!("the header of {name} is wrong").into());
+                }
+                if hash(&text(hb, 432)) != slot || used[at] {
+                    return Err(format!("{name} is not where it belongs").into());
+                }
+                used[at] = true;
+                match long(hb, 508) {
+                    ST_FOLDER => todo.push((at, format!("{name}/"))),
+                    ST_FILE => {
+                        let bytes = contents(vol, at, &name, &mut used)?;
+                        out.insert(name, bytes);
+                    }
+                    kind => return Err(format!("{name} is of kind {kind}").into()),
+                }
+                at = long(hb, 496) as usize;
             }
-            used[blk] = true;
-            let n = long(db, 12) as usize;
-            data.extend_from_slice(&db[24..24 + n]);
-            index += 1;
         }
-        let next = long(part, 504) as usize;
-        if next == 0 {
-            break;
-        }
-        let lb = block(vol, next)?;
-        if long(lb, 0) != T_LIST || long(lb, 4) as usize != next || !sums_to_zero(lb) {
-            return Err(format!("the extension block {next} is wrong").into());
-        }
-        used[next] = true;
-        part = lb;
-    }
-    if data.len() != size {
-        return Err(format!("{name} has {} bytes in its blocks and {size} in its header", data.len()).into());
     }
     // Every block is used or free as the bitmap says: a bit set means free.
     for (k, &blk) in bitmaps.iter().enumerate() {
@@ -262,11 +293,41 @@ pub fn file(vol: &[u8], name: &str) -> Res<Vec<u8>> {
             }
             let free = ((long(b, 4 * (1 + i / 32)) >> (i % 32)) & 1) == 1;
             if free == used[block_no] {
-                return Err(
-                    format!("block {block_no} is {} in the bitmap but used by the files", if free { "free" } else { "used" }).into()
-                );
+                return Err(format!("block {block_no}: the bitmap says {}, the files do not", if free { "free" } else { "used" }).into());
             }
         }
+    }
+    Ok(out)
+}
+
+/// The bytes of the file whose header is at `header`.
+fn contents(vol: &[u8], header: usize, name: &str, used: &mut [bool]) -> Res<Vec<u8>> {
+    let mut part = block(vol, header)?;
+    let size = long(part, 324) as usize;
+    let (mut data, mut index) = (vec![], 0);
+    loop {
+        for k in 0..long(part, 8) as usize {
+            let blk = long(part, 24 + 4 * (SLOTS - 1 - k)) as usize;
+            let db = block(vol, blk)?;
+            if long(db, 0) != T_DATA || long(db, 4) as usize != header || long(db, 8) as usize != index + 1 || !sums_to_zero(db) {
+                return Err(format!("data block {blk} of {name} is wrong").into());
+            }
+            used[blk] = true;
+            data.extend_from_slice(&db[24..24 + long(db, 12) as usize]);
+            index += 1;
+        }
+        let next = long(part, 504) as usize;
+        if next == 0 {
+            break;
+        }
+        part = block(vol, next)?;
+        if long(part, 0) != T_LIST || long(part, 4) as usize != next || !sums_to_zero(part) {
+            return Err(format!("the extension block {next} is wrong").into());
+        }
+        used[next] = true;
+    }
+    if data.len() != size {
+        return Err(format!("{name} has {} bytes in its blocks and {size} in its header", data.len()).into());
     }
     Ok(data)
 }
@@ -291,25 +352,39 @@ mod tests {
     }
 
     #[test]
-    fn a_file_reads_back_from_its_volume() {
+    fn files_read_back_from_their_volume() {
         for len in [0, 1, 487, 488, 489, 72 * 488, 72 * 488 + 1, 1760 * 512] {
             let data: Vec<u8> = (0..len).map(|i| (i * 31 % 253) as u8).collect();
-            let vol = volume("GAME", "game.adf", &data).unwrap();
+            // Many names, so that some of them share a place in the table.
+            let many: Vec<(String, Vec<u8>)> = (0..60).map(|i| (format!("n{i}"), vec![i as u8; i * 20])).collect();
+            let mut files: Vec<(&str, &[u8])> = vec![("game-1.adf", &data), ("s/startup-sequence", b"game\n"), ("s/other", &[])];
+            files.extend(many.iter().map(|f| (f.0.as_str(), f.1.as_slice())));
+            let vol = volume("GAME", &files).unwrap();
             assert_eq!(vol.len() % (32 * BLOCK), 0, "not whole cylinders at {len}");
-            assert_eq!(file(&vol, "game.adf").unwrap(), data, "len {len}");
+            let read = super::files(&vol).unwrap();
+            assert_eq!(read.len(), files.len());
+            assert!(files.iter().all(|f| read[f.0] == f.1), "len {len}");
+        }
+    }
+
+    #[test]
+    fn names_that_cannot_be_are_refused() {
+        for files in [vec!["a", "A"], vec![""], vec!["a:b"], vec!["a/b/c"], vec!["a name that is longer than an Amiga has"], vec!["s", "s/x"]] {
+            let files: Vec<(&str, &[u8])> = files.iter().map(|n| (*n, &b""[..])).collect();
+            assert!(volume("GAME", &files).is_err(), "{files:?}");
         }
     }
 
     #[test]
     fn a_wrong_block_is_found() {
-        let vol = volume("GAME", "game.adf", &[7; 5000]).unwrap();
-        let mut bad = vol.clone();
-        let root = vol.len() / BLOCK / 2;
-        bad[root * BLOCK + 300] ^= 1;
-        assert!(file(&bad, "game.adf").is_err());
-        let mut data_bad = vol.clone();
-        let hdr = long(&vol[(vol.len() / BLOCK / 2) * BLOCK..], 24 + 4 * hash("game.adf")) as usize;
-        data_bad[hdr * BLOCK + 40] ^= 1;
-        assert!(file(&data_bad, "game.adf").is_err());
+        let vol = volume("GAME", &[("game.adf", &[7; 5000])]).unwrap();
+        let root = vol.len() / 2;
+        let header = long(&vol[root..], 24 + 4 * hash("game.adf")) as usize * BLOCK;
+        let data = long(&vol[header..], 16) as usize * BLOCK;
+        for at in [root + 300, header + 40, data + 40, long(&vol[root..], 316) as usize * BLOCK + 60] {
+            let mut bad = vol.clone();
+            bad[at] ^= 1;
+            assert!(files(&bad).is_err(), "a change at {at} went unseen");
+        }
     }
 }

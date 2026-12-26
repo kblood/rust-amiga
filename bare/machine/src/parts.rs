@@ -32,8 +32,8 @@ pub struct Parts<K> {
     /// Per drive: the disk that was found in it (`None`: not one of this game) and the count of changes when that was found out. It
     /// holds until the count moves; until then the drive is not asked again, see [`Parts::look`].
     held: [Option<(Option<u8>, u32)>; DRIVES as usize],
-    /// With the `two` feature: the drive of the part on its way, selected again before each step of it.
-    #[cfg(feature = "two")]
+    /// With more than one drive: the one of the part on its way, selected again before each step of it.
+    #[cfg(any(feature = "two", feature = "hdf"))]
     drive: u8,
     /// Two tracks in chip memory by turns, each with place for what was left over from the last one before it.
     tracks: [*mut u8; 2],
@@ -84,7 +84,7 @@ impl<K: Kind> Parts<K> {
             list,
             disk: head,
             held,
-            #[cfg(feature = "two")]
+            #[cfg(any(feature = "two", feature = "hdf"))]
             drive: 0,
             tracks,
             load: None,
@@ -223,16 +223,16 @@ impl<K: Kind> Parts<K> {
 
 impl<K: Kind> Parts<K> {
     /// Remembers the drive of the part that is begun (the look selected it).
-    #[cfg(not(feature = "two"))]
+    #[cfg(not(any(feature = "two", feature = "hdf")))]
     fn reserve(&mut self, _disk: &Disk) {}
-    #[cfg(feature = "two")]
+    #[cfg(any(feature = "two", feature = "hdf"))]
     fn reserve(&mut self, disk: &Disk) {
         self.drive = disk.selected();
     }
     /// Selects the drive of the part on its way: other orders may have chosen another one since.
-    #[cfg(not(feature = "two"))]
+    #[cfg(not(any(feature = "two", feature = "hdf")))]
     fn reselect(&self, _disk: &mut Disk) {}
-    #[cfg(feature = "two")]
+    #[cfg(any(feature = "two", feature = "hdf"))]
     fn reselect(&self, disk: &mut Disk) {
         disk.select(self.drive);
     }

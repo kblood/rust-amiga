@@ -3,7 +3,7 @@
 
     .section .start,"ax"
     .globl _start
-_start:                         | A1: request of the disk device, A6: exec.library
+_start:                         | A1: request of the disk device, or 0 from launch.s; A6: exec.library
     lea stack_top,%sp
     move.l 276(%a6),%a0         | this task
     move.l #stack,58(%a0)

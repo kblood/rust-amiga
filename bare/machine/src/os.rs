@@ -51,8 +51,7 @@ calls! { GRAPHICS.load(Relaxed);
     DisownBlitter() = -462;
 }
 
-// dos.library, for the hard disk image: the file is read and written with Seek, Read and Write, so the sectors are where they
-// are on a disk. Only the `hdf` build has it.
+// dos.library, for a game that was started from a hard disk. Only the `hdf` build has it.
 #[cfg(feature = "hdf")]
 static DOS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
@@ -62,6 +61,7 @@ calls! { DOS.load(Relaxed);
     Read(file: u32 = "d1", to: *mut u8 = "d2", length: i32 = "d3") -> i32 = -42;
     Write(file: u32 = "d1", from: *mut u8 = "d2", length: i32 = "d3") -> i32 = -48;
     Seek(file: u32 = "d1", at: i32 = "d2", mode: i32 = "d3") -> i32 = -66;
+    IoErr() -> i32 = -132;
 }
 
 /// `MODE_OLDFILE` and `OFFSET_BEGINNING` of dos.library.
@@ -70,11 +70,15 @@ pub const MODE_OLD: i32 = 1005;
 #[cfg(feature = "hdf")]
 pub const BEGINNING: i32 = -1;
 
-#[cfg(feature = "hdf")]
-/// Opens dos.library. Returns whether it is open: while the boot block runs it may not be yet (the first try made `Open` through a
-/// null base: "Line 1111" in the bootstrap task, PC 0xFFFFFFE2 = Open at -30).
+/// Opens dos.library. Returns whether it is open. There is none yet while a boot block runs. From here on nobody asks the player in a
+/// window that the game hides to put a disk in: the call fails instead.
+///
+/// # Safety
+/// Only in a process, that is, a task that AmigaDOS has started.
 #[cfg(feature = "hdf")]
 pub(crate) unsafe fn open_dos() -> bool {
+    const WINDOW: usize = 184; // pr_WindowPtr
+    unsafe { FindTask(null()).cast::<u8>().add(WINDOW).cast::<i32>().write(-1) }
     let base = unsafe { OpenLibrary(c"dos.library".as_ptr().cast(), 33) };
     DOS.store(base, Relaxed);
     !base.is_null()
